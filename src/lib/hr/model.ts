@@ -186,7 +186,8 @@ export function asOfPayload(
 /** Last snapshot date on or before `date`. */
 export function snapshotOnOrBefore(p: HrPayload, date: string): string | null {
   let best: string | null = null;
-  for (const s of p.snapshots) if (s.date <= date && (!best || s.date > best)) best = s.date;
+  for (const s of p.snapshots)
+    if (s.date <= date && (!best || s.date > best)) best = s.date;
   return best;
 }
 
