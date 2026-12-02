@@ -277,6 +277,46 @@ async function loadHireHistory(request: Request): Promise<HireHistoryRow[]> {
   return [...byGroup.values()];
 }
 
+/** Days from a hire to an exit counted as a no-start (not a real hire). */
+const NO_START_DAYS = 5;
+
+/**
+ * Hires terminated within 5 days of their hire date never really started
+ * (no-shows, rescinded offers, record corrections): drop both the hire and
+ * the matching exit so neither inflates the board numbers.
+ */
+function dropNoStarts(hires: HireRow[], terms: TermRow[]) {
+  const day = (iso: string) => Date.parse(`${iso}T00:00:00Z`) / 86_400_000;
+  const termsById = new Map<string, TermRow[]>();
+  for (const t of terms) {
+    if (!t.id) continue;
+    const list = termsById.get(t.id) ?? [];
+    list.push(t);
+    termsById.set(t.id, list);
+  }
+  const dropTerms = new Set<TermRow>();
+  const keptHires = hires.filter((h) => {
+    if (!h.id || !h.hireDate) return true;
+    // terminationDate is the last day worked (one day before the feed's date).
+    const match = (termsById.get(h.id) ?? []).find((t) => {
+      const d = day(t.terminationDate) - day(h.hireDate);
+      return d >= -1 && d <= NO_START_DAYS;
+    });
+    if (!match) return true;
+    dropTerms.add(match);
+    return false;
+  });
+  const quick = (t: TermRow) => {
+    if (!t.hireDate) return false;
+    const d = day(t.terminationDate) - day(t.hireDate);
+    return d >= -1 && d <= NO_START_DAYS;
+  };
+  return {
+    hires: keptHires,
+    terms: terms.filter((t) => !dropTerms.has(t) && !quick(t)),
+  };
+}
+
 export async function loadHrPayload(request: Request): Promise<HrPayload> {
   const [snap, hires, terms, hireHistory] = await Promise.all([
     loadSnapshots(request),
@@ -285,12 +325,13 @@ export async function loadHrPayload(request: Request): Promise<HrPayload> {
     loadHireHistory(request).catch(() => [] as HireHistoryRow[]),
   ]);
   const roster = snap.asOf ? await loadRoster(request, snap.asOf) : [];
+  const { hires: keptHires, terms: keptTerms } = dropNoStarts(hires, terms);
   return {
     asOf: snap.asOf,
     snapshots: snap.points,
     roster,
-    hires,
-    terms,
+    hires: keptHires,
+    terms: keptTerms,
     hireHistory,
     loadedAt: new Date().toISOString(),
   };

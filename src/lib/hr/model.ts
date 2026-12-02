@@ -1,6 +1,7 @@
 import {
   AGE_BANDS,
   CATEGORIES,
+  DIVISIONS,
   SEGMENTS,
   TENURE_BANDS,
   ageBand,
@@ -9,6 +10,8 @@ import {
   type Category,
   type ClassGroup,
   type Division,
+  type GroupBy,
+  type GroupKey,
   type EmployeeRow,
   type HireRow,
   type HrPayload,
@@ -24,7 +27,14 @@ export interface Filters {
   year: number;
   divisions?: Division[]; // empty = all
   classes?: ClassGroup[]; // empty = all
+  /** How charts and tables group: business-unit segment (default) or division. */
+  groupBy?: GroupBy;
 }
+
+/** Model rows carry the key they are grouped under for the current view. */
+export type GEmployee = EmployeeRow & { group: GroupKey };
+export type GHire = HireRow & { group: GroupKey };
+export type GTerm = TermRow & { group: GroupKey };
 
 const ALL_SEGMENTS: Segment[] = [...SEGMENTS, "Other"];
 const EARLY_EXIT_DAYS = 90;
@@ -35,7 +45,7 @@ export interface Counted {
 }
 
 export interface BridgeRow {
-  segment: Segment;
+  segment: GroupKey;
   start: number;
   terms: number;
   hires: number;
@@ -52,7 +62,11 @@ export interface Model {
   endDate: string | null;
   monthsElapsed: number;
   years: number[];
-  segments: Segment[];
+  /** Group keys shown, in order (segments or divisions, per groupBy). */
+  segments: GroupKey[];
+  groupBy: GroupBy;
+  /** Business-unit segments selected by the segment filter. */
+  buSegments: Segment[];
   kpi: {
     headcount: number;
     startHeadcount: number;
@@ -93,11 +107,11 @@ export interface Model {
     Retirement: number;
     Other: number;
   }[];
-  hcTrend: ({ date: string } & Partial<Record<Segment, number>> & {
+  hcTrend: ({ date: string } & Partial<Record<GroupKey, number>> & {
       total: number;
     })[];
   hcBySegment: {
-    segment: Segment;
+    segment: GroupKey;
     hc: number;
     start: number;
     hires: number;
@@ -105,9 +119,9 @@ export interface Model {
     vol: number;
     volRate: number | null;
   }[];
-  roster: EmployeeRow[];
-  hires: HireRow[];
-  terms: TermRow[];
+  roster: GEmployee[];
+  hires: GHire[];
+  terms: GTerm[];
   breakdown: {
     department: Counted[];
     location: Counted[];
@@ -123,7 +137,7 @@ export interface Model {
     hireTitle: Counted[];
     termReason: (Counted & { category: Category })[];
     termTenure: (Counted & Record<Category, number>)[];
-    termSegment: ({ segment: Segment } & Record<Category, number> & {
+    termSegment: ({ segment: GroupKey } & Record<Category, number> & {
         total: number;
       })[];
   };
@@ -220,6 +234,12 @@ export function buildModel(p: HrPayload, f: Filters): Model {
     (f.scope === "all" || r.core) &&
     (!divSet || divSet.has(r.division)) &&
     (!clsSet || clsSet.has(r.classGroup));
+  const groupBy: GroupBy = f.groupBy ?? "segment";
+  const keyOf = (r: { segment: Segment; division: Division }): GroupKey =>
+    groupBy === "division" ? r.division : r.segment;
+  const withGroup = <T extends { segment: Segment; division: Division }>(
+    r: T,
+  ) => ({ ...r, group: keyOf(r) });
 
   const asOf = p.asOf;
   const asOfYear = asOf ? Number(asOf.slice(0, 4)) : f.year;
@@ -235,16 +255,16 @@ export function buildModel(p: HrPayload, f: Filters): Model {
       : 12;
 
   // ---------------------------------------------------------------- headcount
-  const snaps = p.snapshots.filter(inScope);
+  const snaps = p.snapshots.filter(inScope).map(withGroup);
   const dates = [...new Set(p.snapshots.map((s) => s.date))].sort();
   const hcAt = (date: string | null) => {
-    const by = new Map<Segment, number>();
+    const by = new Map<GroupKey, number>();
     if (!date) return by;
     for (const s of snaps)
-      if (s.date === date) by.set(s.segment, (by.get(s.segment) ?? 0) + s.hc);
+      if (s.date === date) by.set(s.group, (by.get(s.group) ?? 0) + s.hc);
     return by;
   };
-  const sum = (m: Map<Segment, number>) =>
+  const sum = (m: Map<GroupKey, number>) =>
     [...m.values()].reduce((a, b) => a + b, 0);
 
   // Opening headcount: last snapshot before the year starts, else the first in it.
@@ -258,22 +278,34 @@ export function buildModel(p: HrPayload, f: Filters): Model {
 
   // ---------------------------------------------------------------- flows
   const inPeriod = (d: string) => d >= periodStart && d <= periodEnd;
-  const hires = p.hires.filter((h) => inScope(h) && inPeriod(h.hireDate));
-  const terms = p.terms.filter(
-    (t) => inScope(t) && inPeriod(t.terminationDate),
-  );
+  const hires: GHire[] = p.hires
+    .filter((h) => inScope(h) && inPeriod(h.hireDate))
+    .map(withGroup);
+  const terms: GTerm[] = p.terms
+    .filter((t) => inScope(t) && inPeriod(t.terminationDate))
+    .map(withGroup);
   const byCat = (cat: Category) =>
     terms.filter((t) => t.category === cat).length;
 
-  const segmentsShown = (
+  const buSegments = (
     f.segments.length ? f.segments : [...SEGMENTS]
   ) as Segment[];
+  const segmentsShown: GroupKey[] =
+    groupBy === "division"
+      ? (f.divisions?.length ? f.divisions : [...DIVISIONS]).filter(
+          (d) =>
+            d !== "Unassigned" ||
+            snaps.some((x) => x.group === d) ||
+            hires.some((x) => x.group === d) ||
+            terms.some((x) => x.group === d),
+        )
+      : buSegments;
 
   const bridge: BridgeRow[] = segmentsShown.map((segment) => {
     const start = startBy.get(segment) ?? 0;
     const end = endBy.get(segment) ?? 0;
-    const h = hires.filter((x) => x.segment === segment).length;
-    const t = terms.filter((x) => x.segment === segment).length;
+    const h = hires.filter((x) => x.group === segment).length;
+    const t = terms.filter((x) => x.group === segment).length;
     return {
       segment,
       start,
@@ -329,7 +361,7 @@ export function buildModel(p: HrPayload, f: Filters): Model {
   const voluntary = byCat("Voluntary");
 
   // ---------------------------------------------------------------- roster
-  const roster = p.roster.filter(inScope);
+  const roster: GEmployee[] = p.roster.filter(inScope).map(withGroup);
   const tenures = roster
     .map((r) => yearsBetween(r.hireDate, asOf ?? ""))
     .filter((v): v is number => v != null)
@@ -398,7 +430,7 @@ export function buildModel(p: HrPayload, f: Filters): Model {
   const hcBySegment = segmentsShown.map((segment) => {
     const b = bridge.find((x) => x.segment === segment)!;
     const vol = terms.filter(
-      (t) => t.segment === segment && t.category === "Voluntary",
+      (t) => t.group === segment && t.category === "Voluntary",
     ).length;
     const segAvg = (b.start + b.end) / 2;
     return {
@@ -445,7 +477,7 @@ export function buildModel(p: HrPayload, f: Filters): Model {
       Other: 0,
     };
     for (const t of terms) {
-      if (t.segment !== segment) continue;
+      if (t.group !== segment) continue;
       row.total++;
       row[t.category]++;
     }
@@ -470,6 +502,8 @@ export function buildModel(p: HrPayload, f: Filters): Model {
     monthsElapsed,
     years,
     segments: segmentsShown,
+    groupBy,
+    buSegments,
     kpi: {
       headcount: sum(endBy),
       startHeadcount: sum(startBy),

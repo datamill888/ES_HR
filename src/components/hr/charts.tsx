@@ -24,20 +24,29 @@ import {
   CATEGORIES,
   CATEGORY_COLOR,
   HISTORY_GROUP_SEGMENT,
-  SEGMENT_COLOR,
-  SEGMENT_SHORT,
+  GROUP_COLOR,
+  GROUP_SHORT,
   SEGMENTS,
   VOL_TURNOVER_THRESHOLD,
   formatDate,
   monthLabel,
+  tenureBand,
+  yearsBetween,
+  type GroupKey,
   type HireHistoryRow,
   type Segment,
 } from "@/lib/hr/shared";
 
+import { useDrill } from "./drill-context";
 import { fmtInt, fmtPct, fmtSigned } from "./format";
 import { Empty, Legend } from "./ui";
 
 const AXIS = { fontSize: 11, fill: "#5b6b77" };
+/** Row behind a clicked bar (recharts passes it as `payload`). */
+const rowOf = (d: unknown) =>
+  ((d as { payload?: Record<string, unknown> } | null)?.payload ??
+    {}) as Record<string, unknown>;
+const CLICK = { cursor: "pointer" } as const;
 const GRID = "#e8edf2";
 
 function TipBox({
@@ -78,6 +87,7 @@ function TipBox({
  * headcount, stacked by segment — the board's "Hiring Activity" view.
  */
 export function HeadcountBridge({ model }: { model: Model }) {
+  const drill = useDrill();
   const segs = model.segments;
   const start = model.bridge.reduce((a, b) => a + b.start, 0);
   const terms = model.bridge.reduce((a, b) => a + b.terms, 0);
@@ -97,30 +107,35 @@ export function HeadcountBridge({ model }: { model: Model }) {
   const cap = Math.max(start, end) * 0.001;
   const rows = [
     {
+      kind: "start",
       name: `Opening\n${formatDate(model.startDate)}`,
       base: 0,
       ...by("start"),
       label: fmtInt(start),
     },
     {
+      kind: "terms",
       name: "Terminations",
       base: afterTerms,
       ...by("terms"),
       label: fmtSigned(-terms),
     },
     {
+      kind: "hires",
       name: "New hires",
       base: afterTerms,
       ...by("hires"),
       label: fmtSigned(hires),
     },
     {
+      kind: "other",
       name: "Transfers &\nreclass",
       base: Math.min(afterHires, afterHires + other),
       Other: Math.abs(other),
       label: fmtSigned(other),
     },
     {
+      kind: "end",
       name: `Current\n${formatDate(model.endDate)}`,
       base: 0,
       ...by("end"),
@@ -128,6 +143,43 @@ export function HeadcountBridge({ model }: { model: Model }) {
     },
   ];
   const data = rows.map((r) => ({ ...r, cap }));
+  const open = (kind: string, g: GroupKey | null) => {
+    const name = g ? GROUP_SHORT[g] : "All";
+    const inG = (r: { group: GroupKey }) => !g || r.group === g;
+    if (kind === "terms")
+      drill({
+        kind: "exits",
+        title: `Terminations · ${name}`,
+        subtitle: `${formatDate(model.periodStart)} – ${formatDate(model.periodEnd)}`,
+        rows: model.terms.filter(inG),
+      });
+    else if (kind === "hires")
+      drill({
+        kind: "hires",
+        title: `New hires · ${name}`,
+        subtitle: `${formatDate(model.periodStart)} – ${formatDate(model.periodEnd)}`,
+        rows: model.hires.filter(inG),
+      });
+    else if (kind === "end")
+      drill({
+        kind: "employees",
+        title: `Current headcount · ${name}`,
+        subtitle: `Snapshot ${formatDate(model.endDate)}`,
+        rows: model.roster.filter(inG),
+      });
+    else if (kind === "start")
+      drill({
+        kind: "note",
+        title: `Opening headcount · ${name}`,
+        text: `Opening headcount comes from the ${formatDate(model.startDate)} snapshot totals (${fmtInt(g ? (model.bridge.find((b) => b.segment === g)?.start ?? 0) : start)}). Employee-level detail is kept for the current snapshot: click the Current column, or set "As of" to ${formatDate(model.startDate)} to list who was employed then.`,
+      });
+    else
+      drill({
+        kind: "note",
+        title: "Transfers & reclassifications",
+        text: `Net ${fmtSigned(other)}: the change in headcount not explained by hires and exits — people moving between ${model.groupBy === "division" ? "divisions" : "business units"}, class changes and record corrections between the ${formatDate(model.startDate)} and ${formatDate(model.endDate)} snapshots.`,
+      });
+  };
 
   return (
     <div className="flex h-full flex-col gap-3">
@@ -198,9 +250,9 @@ export function HeadcountBridge({ model }: { model: Model }) {
                     label:
                       s === "Other"
                         ? "Net transfers / reclass"
-                        : SEGMENT_SHORT[s],
+                        : GROUP_SHORT[s],
                     value: fmtInt(row[s] as number),
-                    color: SEGMENT_COLOR[s],
+                    color: GROUP_COLOR[s],
                   }));
                 return (
                   <TipBox
@@ -221,8 +273,10 @@ export function HeadcountBridge({ model }: { model: Model }) {
                 key={s}
                 dataKey={s}
                 stackId="b"
-                fill={SEGMENT_COLOR[s]}
+                fill={GROUP_COLOR[s]}
                 isAnimationActive={false}
+                style={CLICK}
+                onClick={(d) => open(String(rowOf(d).kind), s)}
               >
                 <LabelList
                   dataKey={s}
@@ -244,6 +298,7 @@ export function HeadcountBridge({ model }: { model: Model }) {
                         fontSize={11}
                         fontWeight={600}
                         fill="#fff"
+                        pointerEvents="none"
                       >
                         {fmtInt(value)}
                       </text>
@@ -255,8 +310,10 @@ export function HeadcountBridge({ model }: { model: Model }) {
             <Bar
               dataKey="Other"
               stackId="b"
-              fill={SEGMENT_COLOR.Other}
+              fill={GROUP_COLOR.Other}
               isAnimationActive={false}
+              style={CLICK}
+              onClick={() => open("other", null)}
             />
             {/* A hair-thin transparent cap on every column carries its total label. */}
             <Bar
@@ -264,6 +321,8 @@ export function HeadcountBridge({ model }: { model: Model }) {
               stackId="b"
               fill="transparent"
               isAnimationActive={false}
+              style={CLICK}
+              onClick={(d) => open(String(rowOf(d).kind), null)}
             >
               <LabelList
                 dataKey="label"
@@ -278,10 +337,10 @@ export function HeadcountBridge({ model }: { model: Model }) {
       <Legend
         items={[
           ...segs.map((s) => ({
-            label: SEGMENT_SHORT[s],
-            color: SEGMENT_COLOR[s],
+            label: GROUP_SHORT[s],
+            color: GROUP_COLOR[s],
           })),
-          { label: "Net transfers / reclass", color: SEGMENT_COLOR.Other },
+          { label: "Net transfers / reclass", color: GROUP_COLOR.Other },
         ]}
       />
     </div>
@@ -445,6 +504,7 @@ export function TurnoverTrend({
 // ---------------------------------------------------------------- monthly flow
 
 export function MonthlyFlow({ model }: { model: Model }) {
+  const drill = useDrill();
   if (!model.monthly.length) return <Empty />;
   const data = model.monthly.map((m) => ({
     ...m,
@@ -505,6 +565,15 @@ export function MonthlyFlow({ model }: { model: Model }) {
               fill="#54B948"
               radius={[3, 3, 0, 0]}
               isAnimationActive={false}
+              style={CLICK}
+              onClick={(d) => {
+                const m = String(rowOf(d).month);
+                drill({
+                  kind: "hires",
+                  title: `New hires · ${monthLabel(m)}`,
+                  rows: model.hires.filter((h) => h.hireDate.startsWith(m)),
+                });
+              }}
             />
             <Bar
               dataKey="termsNeg"
@@ -512,6 +581,17 @@ export function MonthlyFlow({ model }: { model: Model }) {
               fill="#203864"
               radius={[0, 0, 3, 3]}
               isAnimationActive={false}
+              style={CLICK}
+              onClick={(d) => {
+                const m = String(rowOf(d).month);
+                drill({
+                  kind: "exits",
+                  title: `Terminations · ${monthLabel(m)}`,
+                  rows: model.terms.filter((t) =>
+                    t.terminationDate.startsWith(m),
+                  ),
+                });
+              }}
             />
             <Line
               type="monotone"
@@ -538,6 +618,7 @@ export function MonthlyFlow({ model }: { model: Model }) {
 // ---------------------------------------------------------------- headcount trend
 
 export function HeadcountTrend({ model }: { model: Model }) {
+  const drill = useDrill();
   if (!model.hcTrend.length) return <Empty />;
   const data = model.hcTrend.map((p) => ({ ...p, label: formatDate(p.date) }));
   return (
@@ -547,6 +628,28 @@ export function HeadcountTrend({ model }: { model: Model }) {
           <AreaChart
             data={data}
             margin={{ top: 12, right: 8, left: 0, bottom: 0 }}
+            style={CLICK}
+            onClick={(st) => {
+              const date = String(st?.activeLabel ?? "");
+              const p = data.find((x) => x.date === date);
+              if (!p) return;
+              if (date === model.endDate)
+                drill({
+                  kind: "employees",
+                  title: `Headcount · ${formatDate(date)}`,
+                  rows: model.roster,
+                });
+              else
+                drill({
+                  kind: "note",
+                  title: `Headcount · ${formatDate(date)} · ${fmtInt(p.total)}`,
+                  text: `${model.segments
+                    .map((s) => `${GROUP_SHORT[s]} ${fmtInt(p[s] ?? 0)}`)
+                    .join(
+                      " · ",
+                    )}. To list the employees on this date, set "As of" to ${formatDate(date)}.`,
+                });
+            }}
           >
             <CartesianGrid vertical={false} stroke={GRID} />
             <XAxis
@@ -572,9 +675,9 @@ export function HeadcountTrend({ model }: { model: Model }) {
                   <TipBox
                     title={`${p.label} · ${fmtInt(p.total)}`}
                     rows={[...model.segments].reverse().map((s) => ({
-                      label: SEGMENT_SHORT[s],
+                      label: GROUP_SHORT[s],
                       value: fmtInt(p[s] ?? 0),
-                      color: SEGMENT_COLOR[s],
+                      color: GROUP_COLOR[s],
                     }))}
                   />
                 );
@@ -586,8 +689,8 @@ export function HeadcountTrend({ model }: { model: Model }) {
                 type="monotone"
                 dataKey={s}
                 stackId="hc"
-                stroke={SEGMENT_COLOR[s]}
-                fill={SEGMENT_COLOR[s]}
+                stroke={GROUP_COLOR[s]}
+                fill={GROUP_COLOR[s]}
                 fillOpacity={0.85}
                 isAnimationActive={false}
               />
@@ -597,8 +700,8 @@ export function HeadcountTrend({ model }: { model: Model }) {
       </div>
       <Legend
         items={model.segments.map((s) => ({
-          label: SEGMENT_SHORT[s],
-          color: SEGMENT_COLOR[s],
+          label: GROUP_SHORT[s],
+          color: GROUP_COLOR[s],
         }))}
       />
     </div>
@@ -655,9 +758,9 @@ export function HireHistory({
                   <TipBox
                     title={`${label} · ${fmtInt(p.total)} hires`}
                     rows={[...segs].reverse().map((s) => ({
-                      label: SEGMENT_SHORT[s],
+                      label: GROUP_SHORT[s],
                       value: fmtInt(p[s] ?? 0),
-                      color: SEGMENT_COLOR[s],
+                      color: GROUP_COLOR[s],
                     }))}
                   />
                 );
@@ -668,7 +771,7 @@ export function HireHistory({
                 key={s}
                 dataKey={s}
                 stackId="h"
-                fill={SEGMENT_COLOR[s]}
+                fill={GROUP_COLOR[s]}
                 isAnimationActive={false}
               ></Bar>
             ))}
@@ -689,8 +792,8 @@ export function HireHistory({
       </div>
       <Legend
         items={segs.map((s) => ({
-          label: SEGMENT_SHORT[s],
-          color: SEGMENT_COLOR[s],
+          label: GROUP_SHORT[s],
+          color: GROUP_COLOR[s],
         }))}
       />
     </div>
@@ -700,6 +803,7 @@ export function HireHistory({
 // ---------------------------------------------------------------- category / segment stacks
 
 export function TermsByMonth({ model }: { model: Model }) {
+  const drill = useDrill();
   if (!model.monthly.length) return <Empty />;
   const data = model.monthly.map((m) => ({ ...m, label: monthLabel(m.month) }));
   return (
@@ -742,6 +846,18 @@ export function TermsByMonth({ model }: { model: Model }) {
                 stackId="t"
                 fill={CATEGORY_COLOR[c]}
                 isAnimationActive={false}
+                style={CLICK}
+                onClick={(d) => {
+                  const m = String(rowOf(d).month);
+                  drill({
+                    kind: "exits",
+                    title: `${c} exits · ${monthLabel(m)}`,
+                    rows: model.terms.filter(
+                      (t) =>
+                        t.category === c && t.terminationDate.startsWith(m),
+                    ),
+                  });
+                }}
               ></Bar>
             ))}
             <Bar
@@ -767,10 +883,12 @@ export function TermsByMonth({ model }: { model: Model }) {
 }
 
 export function HiresBySegmentMonth({ model }: { model: Model }) {
+  const drill = useDrill();
   if (!model.monthly.length) return <Empty />;
   const rows = model.monthly.map((m) => {
     const row: Record<string, number | string> = {
       label: monthLabel(m.month),
+      month: m.month,
       total: 0,
     };
     for (const s of model.segments) row[s] = 0;
@@ -780,7 +898,7 @@ export function HiresBySegmentMonth({ model }: { model: Model }) {
   for (const h of model.hires) {
     const i = idx.get(h.hireDate.slice(0, 7));
     if (i == null) continue;
-    const seg = model.segments.includes(h.segment) ? h.segment : null;
+    const seg = model.segments.includes(h.group) ? h.group : null;
     if (!seg) continue;
     rows[i][seg] = (rows[i][seg] as number) + 1;
     rows[i].total = (rows[i].total as number) + 1;
@@ -810,9 +928,9 @@ export function HiresBySegmentMonth({ model }: { model: Model }) {
                   <TipBox
                     title={`${label} · ${fmtInt(p.total)} hires`}
                     rows={[...model.segments].reverse().map((s) => ({
-                      label: SEGMENT_SHORT[s],
+                      label: GROUP_SHORT[s],
                       value: fmtInt(p[s]),
-                      color: SEGMENT_COLOR[s],
+                      color: GROUP_COLOR[s],
                     }))}
                   />
                 );
@@ -823,8 +941,19 @@ export function HiresBySegmentMonth({ model }: { model: Model }) {
                 key={s}
                 dataKey={s}
                 stackId="h"
-                fill={SEGMENT_COLOR[s]}
+                fill={GROUP_COLOR[s]}
                 isAnimationActive={false}
+                style={CLICK}
+                onClick={(d) => {
+                  const m = String(rowOf(d).month);
+                  drill({
+                    kind: "hires",
+                    title: `New hires · ${GROUP_SHORT[s]} · ${monthLabel(m)}`,
+                    rows: model.hires.filter(
+                      (h) => h.group === s && h.hireDate.startsWith(m),
+                    ),
+                  });
+                }}
               ></Bar>
             ))}
             <Bar
@@ -844,8 +973,8 @@ export function HiresBySegmentMonth({ model }: { model: Model }) {
       </div>
       <Legend
         items={model.segments.map((s) => ({
-          label: SEGMENT_SHORT[s],
-          color: SEGMENT_COLOR[s],
+          label: GROUP_SHORT[s],
+          color: GROUP_COLOR[s],
         }))}
       />
     </div>
@@ -854,9 +983,10 @@ export function HiresBySegmentMonth({ model }: { model: Model }) {
 
 /** Horizontal 100%-style stacked bars of exits by segment and category. */
 export function ExitsBySegment({ model }: { model: Model }) {
+  const drill = useDrill();
   const data = model.breakdown.termSegment
     .filter((r) => r.total > 0)
-    .map((r) => ({ ...r, name: SEGMENT_SHORT[r.segment] }));
+    .map((r) => ({ ...r, name: GROUP_SHORT[r.segment] }));
   if (!data.length) return <Empty />;
   return (
     <div className="flex h-full flex-col gap-3">
@@ -907,6 +1037,17 @@ export function ExitsBySegment({ model }: { model: Model }) {
                 stackId="s"
                 fill={CATEGORY_COLOR[c]}
                 isAnimationActive={false}
+                style={CLICK}
+                onClick={(d) => {
+                  const g = rowOf(d).segment as GroupKey;
+                  drill({
+                    kind: "exits",
+                    title: `${c} exits · ${GROUP_SHORT[g]}`,
+                    rows: model.terms.filter(
+                      (t) => t.group === g && t.category === c,
+                    ),
+                  });
+                }}
               ></Bar>
             ))}
             <Bar
@@ -932,6 +1073,7 @@ export function ExitsBySegment({ model }: { model: Model }) {
 }
 
 export function TenureAtExit({ model }: { model: Model }) {
+  const drill = useDrill();
   const data = model.breakdown.termTenure;
   if (!data.some((d) => d.value)) return <Empty />;
   return (
@@ -973,6 +1115,21 @@ export function TenureAtExit({ model }: { model: Model }) {
               stackId="t"
               fill={CATEGORY_COLOR[c]}
               isAnimationActive={false}
+              style={CLICK}
+              onClick={(d) => {
+                const band = String(rowOf(d).name);
+                drill({
+                  kind: "exits",
+                  title: `${c} exits · tenure ${band}`,
+                  rows: model.terms.filter(
+                    (t) =>
+                      t.category === c &&
+                      tenureBand(
+                        yearsBetween(t.hireDate, t.terminationDate),
+                      ) === band,
+                  ),
+                });
+              }}
             ></Bar>
           ))}
           <Bar
@@ -998,7 +1155,9 @@ export function Distribution({
   data,
   highlight = [],
   color = "#0078AE",
+  onPick,
 }: {
+  onPick?: (name: string) => void;
   data: { name: string; value: number }[];
   highlight?: string[];
   color?: string;
@@ -1039,7 +1198,13 @@ export function Distribution({
               );
             }}
           />
-          <Bar dataKey="value" radius={[4, 4, 0, 0]} isAnimationActive={false}>
+          <Bar
+            dataKey="value"
+            radius={[4, 4, 0, 0]}
+            isAnimationActive={false}
+            style={onPick ? CLICK : undefined}
+            onClick={onPick ? (d) => onPick(String(rowOf(d).name)) : undefined}
+          >
             {data.map((d) => (
               <Cell
                 key={d.name}
@@ -1062,6 +1227,14 @@ export function Distribution({
 }
 
 export function SegmentDonut({ model }: { model: Model }) {
+  const drill = useDrill();
+  const pick = (g: GroupKey) =>
+    drill({
+      kind: "employees",
+      title: `Headcount · ${GROUP_SHORT[g]}`,
+      subtitle: `Snapshot ${formatDate(model.endDate)}`,
+      rows: model.roster.filter((r) => r.group === g),
+    });
   const data = model.hcBySegment
     .filter((s) => s.hc > 0)
     .map((s) => ({ name: s.segment, value: s.hc }));
@@ -1080,9 +1253,11 @@ export function SegmentDonut({ model }: { model: Model }) {
               paddingAngle={1.5}
               stroke="none"
               isAnimationActive={false}
+              style={CLICK}
+              onClick={(d) => pick(String(rowOf(d).name) as GroupKey)}
             >
               {data.map((d) => (
-                <Cell key={d.name} fill={SEGMENT_COLOR[d.name]} />
+                <Cell key={d.name} fill={GROUP_COLOR[d.name]} />
               ))}
             </Pie>
           </PieChart>
@@ -1098,13 +1273,17 @@ export function SegmentDonut({ model }: { model: Model }) {
       </div>
       <ul className="space-y-2 text-[13px]">
         {data.map((d) => (
-          <li key={d.name} className="flex items-center justify-between gap-2">
+          <li
+            key={d.name}
+            className="-mx-1.5 flex cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-0.5 hover:bg-es-blue/5"
+            onClick={() => pick(d.name)}
+          >
             <span className="inline-flex items-center gap-2">
               <span
                 className="size-2.5 rounded-[3px]"
-                style={{ background: SEGMENT_COLOR[d.name] }}
+                style={{ background: GROUP_COLOR[d.name] }}
               />
-              {SEGMENT_SHORT[d.name]}
+              {GROUP_SHORT[d.name]}
             </span>
             <span className="tabular font-medium">
               {fmtInt(d.value)}{" "}

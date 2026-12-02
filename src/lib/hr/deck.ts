@@ -9,15 +9,16 @@ import {
   CATEGORIES,
   CATEGORY_COLOR,
   HISTORY_GROUP_SEGMENT,
-  SEGMENT_COLOR,
-  SEGMENT_LABEL,
-  SEGMENT_SHORT,
+  GROUP_BY_LABEL,
+  GROUP_COLOR,
+  GROUP_LABEL,
+  GROUP_SHORT,
   SEGMENTS,
   formatDate,
   monthLabel,
   type Category,
   type HireHistoryRow,
-  type Segment,
+  type GroupKey,
 } from "./shared";
 
 export interface Series {
@@ -27,7 +28,7 @@ export interface Series {
 }
 
 export interface DeckSegmentRow {
-  segment: Segment;
+  segment: GroupKey;
   label: string;
   short: string;
   color: string;
@@ -56,6 +57,8 @@ export interface Deck {
   endLabel: string;
   scopeLabel: string;
   segmentsLabel: string;
+  /** "Business unit" or "Division". */
+  groupLabel: string;
   notes: BoardContent;
   notesUpdated: string | null;
   turnover: {
@@ -138,7 +141,7 @@ export function buildDeck(
   const end = sum((b) => b.end);
   const afterTerms = start - terms;
   const afterHires = afterTerms + hires;
-  const by = (s: Segment, key: "start" | "terms" | "hires" | "end") =>
+  const by = (s: GroupKey, key: "start" | "terms" | "hires" | "end") =>
     m.bridge.find((b) => b.segment === s)?.[key] ?? 0;
   const bridge = {
     labels: [
@@ -164,8 +167,8 @@ export function buildDeck(
     ],
     segments: segs
       .map((s) => ({
-        name: SEGMENT_SHORT[s],
-        color: SEGMENT_COLOR[s],
+        name: GROUP_SHORT[s],
+        color: GROUP_COLOR[s],
         values: [
           by(s, "start"),
           by(s, "terms"),
@@ -190,9 +193,9 @@ export function buildDeck(
       ];
       return {
         segment: r.segment,
-        label: SEGMENT_LABEL[r.segment],
-        short: SEGMENT_SHORT[r.segment],
-        color: SEGMENT_COLOR[r.segment],
+        label: GROUP_LABEL[r.segment],
+        short: GROUP_SHORT[r.segment],
+        color: GROUP_COLOR[r.segment],
         start: r.start,
         hires: r.hires,
         terms: r.terms,
@@ -248,8 +251,8 @@ export function buildDeck(
   const hcTrend = {
     labels: m.hcTrend.map((p) => monthLabel(p.date.slice(0, 7))),
     series: segs.map((s) => ({
-      name: SEGMENT_SHORT[s],
-      color: SEGMENT_COLOR[s],
+      name: GROUP_SHORT[s],
+      color: GROUP_COLOR[s],
       values: m.hcTrend.map((p) => p[s] ?? 0),
     })),
   };
@@ -260,11 +263,11 @@ export function buildDeck(
     series: segs.map((s) => {
       const values = months.map(() => 0);
       for (const h of m.hires) {
-        if (h.segment !== s) continue;
+        if (h.group !== s) continue;
         const i = hireIdx.get(h.hireDate.slice(0, 7));
         if (i != null) values[i]++;
       }
-      return { name: SEGMENT_SHORT[s], color: SEGMENT_COLOR[s], values };
+      return { name: GROUP_SHORT[s], color: GROUP_COLOR[s], values };
     }),
   };
   const monthlyExits = {
@@ -281,9 +284,9 @@ export function buildDeck(
   ].sort();
   const hireHistory = {
     labels: hy,
-    series: SEGMENTS.filter((s) => segs.includes(s)).map((s) => ({
-      name: SEGMENT_SHORT[s],
-      color: SEGMENT_COLOR[s],
+    series: SEGMENTS.filter((s) => m.buSegments.includes(s)).map((s) => ({
+      name: GROUP_SHORT[s],
+      color: GROUP_COLOR[s],
       values: hy.map((y) =>
         opts.history
           .filter((h) => HISTORY_GROUP_SEGMENT[h.group] === s)
@@ -356,10 +359,11 @@ export function buildDeck(
     asOf: formatDate(m.asOf),
     startLabel: formatDate(m.startDate),
     endLabel: formatDate(m.endDate),
+    groupLabel: GROUP_BY_LABEL[m.groupBy],
     scopeLabel: opts.scope === "core" ? "Excl. craft & union" : "All employees",
     segmentsLabel:
       (opts.segmentsFiltered
-        ? segs.map((s) => SEGMENT_SHORT[s]).join(", ")
+        ? segs.map((s) => GROUP_SHORT[s]).join(", ")
         : "All segments") + (opts.viewLabel ? ` · ${opts.viewLabel}` : ""),
     notes: opts.notes ?? DEFAULT_BOARD_CONTENT,
     notesUpdated: opts.notesUpdated ?? null,
@@ -399,6 +403,10 @@ export function buildDeck(
       [
         "New-hire retention",
         "Share of hires in the period with no later termination record.",
+      ],
+      [
+        "No-starts",
+        "Anyone terminated within 5 days of their hire date is excluded from both new hires and exits.",
       ],
       [
         "Segments",

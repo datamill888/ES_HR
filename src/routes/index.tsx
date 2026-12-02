@@ -27,6 +27,7 @@ import {
   type BoardPackApi,
   type PackKind,
 } from "@/components/hr/export/context";
+import { DrillProvider } from "@/components/hr/drill";
 import { cx } from "@/components/hr/ui";
 import { normalizeContent } from "@/lib/hr/board-update";
 import { getBoardUpdate } from "@/lib/hr/board-update.functions";
@@ -68,6 +69,7 @@ const searchSchema = z.object({
   scope: z.enum(["core", "all"]).optional().catch(undefined),
   div: z.array(z.enum(DIVISIONS)).optional().catch(undefined),
   cls: z.array(z.enum(CLASS_GROUPS)).optional().catch(undefined),
+  by: z.enum(["segment", "division"]).optional().catch(undefined),
   year: z.number().int().min(2000).max(2100).optional().catch(undefined),
   asof: z
     .string()
@@ -391,6 +393,7 @@ function CommandCenter() {
     () => (search.div ?? []) as Division[],
     [search.div],
   );
+  const groupBy = search.by ?? "segment";
   const classes = useMemo(
     () => (search.cls ?? []) as ClassGroup[],
     [search.cls],
@@ -403,9 +406,16 @@ function CommandCenter() {
   const model = useMemo(
     () =>
       data
-        ? buildModel(data, { segments, scope, year, divisions, classes })
+        ? buildModel(data, {
+            segments,
+            scope,
+            year,
+            divisions,
+            classes,
+            groupBy,
+          })
         : null,
-    [data, segments, scope, year, divisions, classes],
+    [data, segments, scope, year, divisions, classes, groupBy],
   );
   const viewLabel = [
     divisions.length ? `Division: ${divisions.join(", ")}` : "",
@@ -520,6 +530,29 @@ function CommandCenter() {
             ))}
           </nav>
           <div className="ml-auto flex flex-wrap items-center gap-3 py-2">
+            <div
+              className="inline-flex h-8 items-center rounded-full border border-border bg-white p-0.5 text-xs font-medium"
+              role="group"
+              aria-label="Group charts by"
+            >
+              <span className="px-2 text-secondary-foreground">Group by</span>
+              {(["segment", "division"] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={groupBy === v}
+                  onClick={() => set({ by: v === "segment" ? undefined : v })}
+                  className={cx(
+                    "h-full rounded-full px-3",
+                    groupBy === v
+                      ? "bg-es-blue text-white"
+                      : "text-secondary-foreground hover:text-es-ink",
+                  )}
+                >
+                  {v === "segment" ? "Business unit" : "Division"}
+                </button>
+              ))}
+            </div>
             <div
               className="flex flex-wrap items-center gap-1.5"
               role="group"
@@ -662,75 +695,77 @@ function CommandCenter() {
       </div>
 
       <BoardPackContext.Provider value={pack}>
-        <main className="mx-auto px-6 py-6">
-          {/* Printed pages carry the active filters so a board PDF is self-describing. */}
-          {model && (
-            <div className="mb-4 hidden text-xs text-secondary-foreground print:block">
-              {TABS.find((t) => t.id === tab)?.label} ·{" "}
-              {segments.length
-                ? segments.map((s) => SEGMENT_SHORT[s]).join(", ")
-                : "All segments"}{" "}
-              · {scope === "core" ? "Excl. craft & union" : "All employees"} ·{" "}
-              {year}
-              {viewLabel ? ` · ${viewLabel}` : ""}
-            </div>
-          )}
-          {asOfReq && data && (
-            <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-es-blue/30 bg-es-blue/5 px-4 py-2.5 text-sm">
-              <span className="font-semibold text-es-blue">
-                Viewing as of {formatDate(asOfReq)}
-              </span>
-              <span className="text-secondary-foreground">
-                Hires and exits through {formatDate(asOfReq)}; headcount and
-                roster from the {formatDate(snapDate)} snapshot.
-              </span>
-              <button
-                type="button"
-                onClick={() => set({ asof: undefined, year: undefined })}
-                className="ml-auto text-xs font-medium text-es-blue hover:underline"
-              >
-                Back to latest ({formatDate(latestDate)})
-              </button>
-            </div>
-          )}
-          {query.isError || rosterQuery.isError ? (
-            <div className="flex items-start gap-3 rounded-xl border border-[#ffccc7] bg-[#fff5f5] p-5 text-sm">
-              <AlertCircle className="mt-0.5 size-5 shrink-0 text-[#b4232c]" />
-              <div>
-                <div className="font-semibold text-es-ink">
-                  HR data didn't load
-                </div>
-                <p className="mt-1 text-secondary-foreground">
-                  {((query.error ?? rosterQuery.error) as Error)?.message ??
-                    "Unknown error"}
-                </p>
+        <DrillProvider model={model} allTerms={raw?.terms ?? []}>
+          <main className="mx-auto px-6 py-6">
+            {/* Printed pages carry the active filters so a board PDF is self-describing. */}
+            {model && (
+              <div className="mb-4 hidden text-xs text-secondary-foreground print:block">
+                {TABS.find((t) => t.id === tab)?.label} ·{" "}
+                {segments.length
+                  ? segments.map((s) => SEGMENT_SHORT[s]).join(", ")
+                  : "All segments"}{" "}
+                · {scope === "core" ? "Excl. craft & union" : "All employees"} ·{" "}
+                {year}
+                {viewLabel ? ` · ${viewLabel}` : ""}
+              </div>
+            )}
+            {asOfReq && data && (
+              <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-es-blue/30 bg-es-blue/5 px-4 py-2.5 text-sm">
+                <span className="font-semibold text-es-blue">
+                  Viewing as of {formatDate(asOfReq)}
+                </span>
+                <span className="text-secondary-foreground">
+                  Hires and exits through {formatDate(asOfReq)}; headcount and
+                  roster from the {formatDate(snapDate)} snapshot.
+                </span>
                 <button
                   type="button"
-                  onClick={() => void query.refetch()}
-                  className="mt-3 rounded-lg bg-es-blue px-3 py-1.5 font-medium text-white"
+                  onClick={() => set({ asof: undefined, year: undefined })}
+                  className="ml-auto text-xs font-medium text-es-blue hover:underline"
                 >
-                  Try again
+                  Back to latest ({formatDate(latestDate)})
                 </button>
               </div>
-            </div>
-          ) : !model || !data ? (
-            <Skeleton />
-          ) : tab === "workforce" ? (
-            <WorkforceView model={model} />
-          ) : tab === "hiring" ? (
-            <HiringView
-              model={model}
-              history={data.hireHistory}
-              allTerms={data.terms}
-            />
-          ) : tab === "attrition" ? (
-            <AttritionView model={model} />
-          ) : tab === "definitions" ? (
-            <DefinitionsView model={model} />
-          ) : (
-            <ExecutiveView model={model} history={data.hireHistory} />
-          )}
-        </main>
+            )}
+            {query.isError || rosterQuery.isError ? (
+              <div className="flex items-start gap-3 rounded-xl border border-[#ffccc7] bg-[#fff5f5] p-5 text-sm">
+                <AlertCircle className="mt-0.5 size-5 shrink-0 text-[#b4232c]" />
+                <div>
+                  <div className="font-semibold text-es-ink">
+                    HR data didn't load
+                  </div>
+                  <p className="mt-1 text-secondary-foreground">
+                    {((query.error ?? rosterQuery.error) as Error)?.message ??
+                      "Unknown error"}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void query.refetch()}
+                    className="mt-3 rounded-lg bg-es-blue px-3 py-1.5 font-medium text-white"
+                  >
+                    Try again
+                  </button>
+                </div>
+              </div>
+            ) : !model || !data ? (
+              <Skeleton />
+            ) : tab === "workforce" ? (
+              <WorkforceView model={model} />
+            ) : tab === "hiring" ? (
+              <HiringView
+                model={model}
+                history={data.hireHistory}
+                allTerms={data.terms}
+              />
+            ) : tab === "attrition" ? (
+              <AttritionView model={model} />
+            ) : tab === "definitions" ? (
+              <DefinitionsView model={model} />
+            ) : (
+              <ExecutiveView model={model} history={data.hireHistory} />
+            )}
+          </main>
+        </DrillProvider>
       </BoardPackContext.Provider>
 
       <footer className="mx-auto flex flex-wrap items-center justify-between gap-2 px-6 pb-8 text-[11px] uppercase tracking-[0.12em] text-secondary-foreground">

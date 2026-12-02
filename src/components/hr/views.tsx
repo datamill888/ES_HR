@@ -1,15 +1,18 @@
 import type { ReactNode } from "react";
 
 import type { Model } from "@/lib/hr/model";
+import { useDrillers } from "./drill-context";
 import {
   AGE_BANDS,
   CATEGORY_COLOR,
-  SEGMENT_COLOR,
-  SEGMENT_LABEL,
-  SEGMENT_SHORT,
+  GROUP_BY_LABEL,
+  GROUP_COLOR,
+  GROUP_LABEL,
+  GROUP_SHORT,
   SEGMENTS,
   VOL_TURNOVER_THRESHOLD,
   formatDate,
+  ageBand,
   tenureBand,
   yearsBetween,
   type EmployeeRow,
@@ -74,11 +77,11 @@ function insights(m: Model): { title: string; items: ReactNode[] }[] {
   if (up && up.hc - up.start > 0)
     workforce.push(
       <>
-        Largest growth in <b>{SEGMENT_SHORT[up.segment]}</b> (
+        Largest growth in <b>{GROUP_SHORT[up.segment]}</b> (
         {fmtDelta(up.hc - up.start)})
         {down && down.hc - down.start < 0 ? (
           <>
-            ; largest decline in <b>{SEGMENT_SHORT[down.segment]}</b> (
+            ; largest decline in <b>{GROUP_SHORT[down.segment]}</b> (
             {fmtDelta(down.hc - down.start)})
           </>
         ) : null}
@@ -98,7 +101,7 @@ function insights(m: Model): { title: string; items: ReactNode[] }[] {
       <b>{fmtInt(k.hires)}</b> new hires {p}
       {hiringLeader && hiringLeader.hires ? (
         <>
-          , led by <b>{SEGMENT_SHORT[hiringLeader.segment]}</b> (
+          , led by <b>{GROUP_SHORT[hiringLeader.segment]}</b> (
           {fmtInt(hiringLeader.hires)})
         </>
       ) : null}
@@ -167,10 +170,12 @@ export function ExecutiveView({
   const k = model.kpi;
   const p = periodLabel(model);
   const vt = k.volTurnover;
+  const dr = useDrillers(model);
   return (
     <div className="flex flex-col gap-5">
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">
         <Kpi
+          onClick={() => dr.employees("Current headcount")}
           label="Headcount"
           value={fmtInt(k.headcount)}
           delta={fmtDelta(k.netChange)}
@@ -179,18 +184,26 @@ export function ExecutiveView({
           hint="Active employees at the latest snapshot, for the selected segments and workforce scope."
         />
         <Kpi
+          onClick={() => dr.hires(`New hires · ${p}`)}
           label={`New hires · ${p}`}
           value={fmtInt(k.hires)}
           accent="#54B948"
           sub={`${fmt1(k.hires / model.monthsElapsed)} per month`}
         />
         <Kpi
+          onClick={() => dr.exits(`Exits · ${p}`)}
           label={`Exits · ${p}`}
           value={fmtInt(k.terms)}
           accent="#203864"
           sub={`${fmtInt(k.voluntary)} vol · ${fmtInt(k.involuntary)} invol · ${fmtInt(k.retirement)} retire`}
         />
         <Kpi
+          onClick={() =>
+            dr.exits(
+              `Voluntary exits · ${p}`,
+              (t) => t.category === "Voluntary",
+            )
+          }
           label="Voluntary turnover"
           value={fmtPct(vt)}
           accent={
@@ -223,6 +236,9 @@ export function ExecutiveView({
           hint="Share of hires in the period who have not since terminated."
         />
         <Kpi
+          onClick={() =>
+            dr.employees("Age 55+", (r) => r.age != null && r.age >= 55)
+          }
           label="Retirement-eligible"
           value={fmtShare(k.retirementEligible)}
           accent="#ED7D31"
@@ -257,7 +273,7 @@ export function ExecutiveView({
           <HeadcountBridge model={model} />
         </Panel>
         <Panel
-          title="Segment scorecard"
+          title={`${GROUP_BY_LABEL[model.groupBy]} scorecard`}
           subtitle={`${formatDate(model.startDate)} → ${formatDate(model.endDate)}`}
         >
           <SegmentScorecard model={model} />
@@ -278,7 +294,7 @@ export function ExecutiveView({
           <MonthlyFlow model={model} />
         </Panel>
         <Panel
-          title="Headcount trend by segment"
+          title={`Headcount trend by ${GROUP_BY_LABEL[model.groupBy].toLowerCase()}`}
           subtitle="Month-end snapshots from Catalog_HR.Headcount"
         >
           <HeadcountTrend model={model} />
@@ -289,7 +305,7 @@ export function ExecutiveView({
         title="New hires by year"
         subtitle="Catalog_HR.NewHireTrending · excludes craft and union hires"
       >
-        <HireHistory history={history} segments={model.segments} />
+        <HireHistory history={history} segments={model.buSegments} />
       </Panel>
     </div>
   );
@@ -297,50 +313,52 @@ export function ExecutiveView({
 
 // ---------------------------------------------------------------- workforce
 
-const rosterColumns: Column<EmployeeRow & { tenure: number | null }>[] = [
-  {
-    key: "name",
-    label: "Employee",
-    value: (r) => r.name,
-    render: (r) => <span className="font-medium">{r.name}</span>,
-  },
-  { key: "id", label: "ID", value: (r) => r.id, width: "84px" },
-  { key: "title", label: "Job title", value: (r) => r.title || null },
-  {
-    key: "segment",
-    label: "Segment",
-    value: (r) => SEGMENT_SHORT[r.segment],
-    render: (r) => <SegmentDot segment={r.segment} />,
-  },
-  { key: "division", label: "Division", value: (r) => r.division },
-  { key: "classGroup", label: "Class", value: (r) => r.classGroup },
-  {
-    key: "department",
-    label: "Department",
-    value: (r) => r.department || null,
-  },
-  { key: "location", label: "Location", value: (r) => r.location || null },
-  {
-    key: "employmentType",
-    label: "Employment type",
-    value: (r) => r.employmentType || null,
-  },
-  {
-    key: "hireDate",
-    label: "Hire date",
-    value: (r) => r.hireDate || null,
-    render: (r) => formatDate(r.hireDate),
-  },
-  {
-    key: "tenure",
-    label: "Tenure (yrs)",
-    value: (r) => (r.tenure == null ? null : Math.round(r.tenure * 10) / 10),
-    align: "right",
-  },
-];
+export const rosterColumns: Column<EmployeeRow & { tenure: number | null }>[] =
+  [
+    {
+      key: "name",
+      label: "Employee",
+      value: (r) => r.name,
+      render: (r) => <span className="font-medium">{r.name}</span>,
+    },
+    { key: "id", label: "ID", value: (r) => r.id, width: "84px" },
+    { key: "title", label: "Job title", value: (r) => r.title || null },
+    {
+      key: "segment",
+      label: "Segment",
+      value: (r) => GROUP_SHORT[r.segment],
+      render: (r) => <SegmentDot segment={r.segment} />,
+    },
+    { key: "division", label: "Division", value: (r) => r.division },
+    { key: "classGroup", label: "Class", value: (r) => r.classGroup },
+    {
+      key: "department",
+      label: "Department",
+      value: (r) => r.department || null,
+    },
+    { key: "location", label: "Location", value: (r) => r.location || null },
+    {
+      key: "employmentType",
+      label: "Employment type",
+      value: (r) => r.employmentType || null,
+    },
+    {
+      key: "hireDate",
+      label: "Hire date",
+      value: (r) => r.hireDate || null,
+      render: (r) => formatDate(r.hireDate),
+    },
+    {
+      key: "tenure",
+      label: "Tenure (yrs)",
+      value: (r) => (r.tenure == null ? null : Math.round(r.tenure * 10) / 10),
+      align: "right",
+    },
+  ];
 
 export function WorkforceView({ model }: { model: Model }) {
   const k = model.kpi;
+  const dr = useDrillers(model);
   const rows = model.roster.map((r) => ({
     ...r,
     tenure: yearsBetween(r.hireDate, model.asOf ?? ""),
@@ -353,11 +371,13 @@ export function WorkforceView({ model }: { model: Model }) {
     <div className="flex flex-col gap-5">
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">
         <Kpi
+          onClick={() => dr.employees("Current headcount")}
           label="Headcount"
           value={fmtInt(k.headcount)}
           sub={`as of ${formatDate(model.endDate)}`}
         />
         <Kpi
+          onClick={() => dr.employees("Craft & union", (r) => !r.core)}
           label="Craft & union"
           value={fmtInt(k.craftHeadcount)}
           accent="#7030A0"
@@ -370,6 +390,9 @@ export function WorkforceView({ model }: { model: Model }) {
           sub={`median ${fmt1(k.medianTenure)} yrs`}
         />
         <Kpi
+          onClick={() =>
+            dr.employees("Age 55+", (r) => r.age != null && r.age >= 55)
+          }
           label="Age 55+"
           value={fmtShare(k.retirementEligible)}
           accent="#ED7D31"
@@ -392,14 +415,14 @@ export function WorkforceView({ model }: { model: Model }) {
       </div>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
         <Panel
-          title="Headcount by segment"
+          title={`Headcount by ${GROUP_BY_LABEL[model.groupBy].toLowerCase()}`}
           subtitle={`As of ${formatDate(model.endDate)}`}
         >
           <SegmentDonut model={model} />
         </Panel>
         <Panel
           title="Headcount trend"
-          subtitle="Month-end snapshots, stacked by segment"
+          subtitle={`Month-end snapshots, stacked by ${GROUP_BY_LABEL[model.groupBy].toLowerCase()}`}
         >
           <HeadcountTrend model={model} />
         </Panel>
@@ -410,6 +433,9 @@ export function WorkforceView({ model }: { model: Model }) {
           subtitle="Headcount.NewHRDivision · use the Division filter to focus"
         >
           <BarList
+            onPick={(n) =>
+              dr.employees(`Division · ${n}`, (r) => r.division === n)
+            }
             items={model.breakdown.division}
             color="#0078AE"
             total={k.headcount}
@@ -420,6 +446,9 @@ export function WorkforceView({ model }: { model: Model }) {
           subtitle="Grouped classes · use the Class filter to focus"
         >
           <BarList
+            onPick={(n) =>
+              dr.employees(`Class · ${n}`, (r) => r.classGroup === n)
+            }
             items={model.breakdown.classGroup}
             color="#7030A0"
             total={k.headcount}
@@ -431,13 +460,26 @@ export function WorkforceView({ model }: { model: Model }) {
           title="Tenure profile"
           subtitle="Years since most recent hire date"
         >
-          <Distribution data={model.breakdown.tenure} highlight={["< 1 yr"]} />
+          <Distribution
+            data={model.breakdown.tenure}
+            highlight={["< 1 yr"]}
+            onPick={(n) =>
+              dr.employees(
+                `Tenure ${n}`,
+                (r) =>
+                  tenureBand(yearsBetween(r.hireDate, model.asOf ?? "")) === n,
+              )
+            }
+          />
         </Panel>
         <Panel
           title="Age profile"
           subtitle="Green bands are retirement-eligible (55+)"
         >
           <Distribution
+            onPick={(n) =>
+              dr.employees(`Age ${n}`, (r) => ageBand(r.age) === n)
+            }
             data={model.breakdown.age}
             highlight={AGE_BANDS.slice(4) as unknown as string[]}
             color="#4472C4"
@@ -446,13 +488,18 @@ export function WorkforceView({ model }: { model: Model }) {
       </div>
       <div className="grid gap-5 lg:grid-cols-3">
         <Panel title="Largest sites" subtitle="Top 12 locations by headcount">
-          <BarList items={model.breakdown.location} total={k.headcount} />
+          <BarList
+            items={model.breakdown.location}
+            total={k.headcount}
+            onPick={(n) => dr.employees(n, (r) => r.location === n)}
+          />
         </Panel>
         <Panel
           title="Largest departments"
           subtitle="Top 12 departments by headcount"
         >
           <BarList
+            onPick={(n) => dr.employees(n, (r) => r.department === n)}
             items={model.breakdown.department}
             color="#203864"
             total={k.headcount}
@@ -460,12 +507,14 @@ export function WorkforceView({ model }: { model: Model }) {
         </Panel>
         <Panel title="Employment type & class">
           <BarList
+            onPick={(n) => dr.employees(n, (r) => r.employmentType === n)}
             items={model.breakdown.employmentType}
             color="#54B948"
             total={k.headcount}
           />
           <div className="my-4 border-t border-separator" />
           <BarList
+            onPick={(n) => dr.employees(n, (r) => r.employeeClass === n)}
             items={model.breakdown.employeeClass.slice(0, 8)}
             color="#7030A0"
             total={k.headcount}
@@ -490,7 +539,7 @@ export function WorkforceView({ model }: { model: Model }) {
 
 // ---------------------------------------------------------------- hiring
 
-const hireColumns: Column<HireRow & { status: string }>[] = [
+export const hireColumns: Column<HireRow & { status: string }>[] = [
   {
     key: "name",
     label: "Employee",
@@ -507,7 +556,7 @@ const hireColumns: Column<HireRow & { status: string }>[] = [
   {
     key: "segment",
     label: "Segment",
-    value: (r) => SEGMENT_SHORT[r.segment],
+    value: (r) => GROUP_SHORT[r.segment],
     render: (r) => <SegmentDot segment={r.segment} />,
   },
   { key: "division", label: "Division", value: (r) => r.division },
@@ -552,6 +601,7 @@ export function HiringView({
 }) {
   const k = model.kpi;
   const p = periodLabel(model);
+  const dr = useDrillers(model);
   const left = new Map<string, string>();
   for (const t of allTerms)
     if (t.id && (!left.get(t.id) || t.terminationDate > left.get(t.id)!))
@@ -563,17 +613,18 @@ export function HiringView({
       status: d && d >= h.hireDate ? `Left ${formatDate(d)}` : "Active",
     };
   });
-  const bySeg = SEGMENTS.filter((s) => model.segments.includes(s)).map((s) => ({
-    name: SEGMENT_SHORT[s],
-    value: model.hires.filter((h) => h.segment === s).length,
+  const bySeg = model.segments.map((s) => ({
+    name: GROUP_SHORT[s],
+    value: model.hires.filter((h) => h.group === s).length,
   }));
   const segColor = Object.fromEntries(
-    SEGMENTS.map((s) => [SEGMENT_SHORT[s], SEGMENT_COLOR[s]]),
+    model.segments.map((s) => [GROUP_SHORT[s], GROUP_COLOR[s]]),
   );
   return (
     <div className="flex flex-col gap-5">
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Kpi
+          onClick={() => dr.hires(`New hires · ${p}`)}
           label={`New hires · ${p}`}
           value={fmtInt(k.hires)}
           accent="#54B948"
@@ -602,11 +653,19 @@ export function HiringView({
         />
       </div>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-        <Panel title={`Monthly hires by segment — ${p}`}>
+        <Panel
+          title={`Monthly hires by ${GROUP_BY_LABEL[model.groupBy].toLowerCase()} — ${p}`}
+        >
           <HiresBySegmentMonth model={model} />
         </Panel>
-        <Panel title="Hires by segment">
+        <Panel
+          title={`Hires by ${GROUP_BY_LABEL[model.groupBy].toLowerCase()}`}
+        >
           <BarList
+            onPick={(n) => {
+              const g = model.segments.find((x) => GROUP_SHORT[x] === n);
+              dr.hires(`New hires · ${n}`, (h) => h.group === g);
+            }}
             items={bySeg}
             colorOf={(n) => segColor[n] ?? "#0078AE"}
             total={k.hires}
@@ -615,20 +674,36 @@ export function HiringView({
       </div>
       <div className="grid gap-5 lg:grid-cols-3">
         <Panel title="Top hiring sites">
-          <BarList items={model.breakdown.hireLocation} color="#54B948" />
+          <BarList
+            items={model.breakdown.hireLocation}
+            color="#54B948"
+            onPick={(n) =>
+              dr.hires(`New hires · ${n}`, (h) => h.location === n)
+            }
+          />
         </Panel>
         <Panel title="Top hiring departments">
-          <BarList items={model.breakdown.hireDept} color="#0078AE" />
+          <BarList
+            items={model.breakdown.hireDept}
+            color="#0078AE"
+            onPick={(n) =>
+              dr.hires(`New hires · ${n}`, (h) => h.department === n)
+            }
+          />
         </Panel>
         <Panel title="Most-hired roles">
-          <BarList items={model.breakdown.hireTitle} color="#203864" />
+          <BarList
+            items={model.breakdown.hireTitle}
+            color="#203864"
+            onPick={(n) => dr.hires(`New hires · ${n}`, (h) => h.title === n)}
+          />
         </Panel>
       </div>
       <Panel
         title="New hires by year"
         subtitle="Catalog_HR.NewHireTrending · excludes craft and union hires"
       >
-        <HireHistory history={history} segments={model.segments} />
+        <HireHistory history={history} segments={model.buSegments} />
       </Panel>
       <Panel
         title="New-hire detail"
@@ -648,7 +723,7 @@ export function HiringView({
 
 // ---------------------------------------------------------------- attrition
 
-const termColumns: Column<TermRow & { tenure: number | null }>[] = [
+export const termColumns: Column<TermRow & { tenure: number | null }>[] = [
   {
     key: "name",
     label: "Employee",
@@ -665,7 +740,7 @@ const termColumns: Column<TermRow & { tenure: number | null }>[] = [
   {
     key: "segment",
     label: "Segment",
-    value: (r) => SEGMENT_SHORT[r.segment],
+    value: (r) => GROUP_SHORT[r.segment],
     render: (r) => <SegmentDot segment={r.segment} />,
   },
   { key: "division", label: "Division", value: (r) => r.division },
@@ -700,6 +775,7 @@ const termColumns: Column<TermRow & { tenure: number | null }>[] = [
 export function AttritionView({ model }: { model: Model }) {
   const k = model.kpi;
   const p = periodLabel(model);
+  const dr = useDrillers(model);
   const rows = model.terms.map((t) => ({
     ...t,
     tenure: yearsBetween(t.hireDate, t.terminationDate),
@@ -711,24 +787,40 @@ export function AttritionView({ model }: { model: Model }) {
     <div className="flex flex-col gap-5">
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">
         <Kpi
+          onClick={() => dr.exits(`Exits · ${p}`)}
           label={`Exits · ${p}`}
           value={fmtInt(k.terms)}
           accent="#203864"
           sub={`${fmt1(k.terms / model.monthsElapsed)} per month`}
         />
         <Kpi
+          onClick={() =>
+            dr.exits(
+              `Voluntary exits · ${p}`,
+              (t) => t.category === "Voluntary",
+            )
+          }
           label="Voluntary"
           value={fmtInt(k.voluntary)}
           accent={CATEGORY_COLOR.Voluntary}
           sub={fmtShare(k.terms ? k.voluntary / k.terms : null) + " of exits"}
         />
         <Kpi
+          onClick={() =>
+            dr.exits(
+              `Involuntary exits · ${p}`,
+              (t) => t.category === "Involuntary",
+            )
+          }
           label="Involuntary"
           value={fmtInt(k.involuntary)}
           accent={CATEGORY_COLOR.Involuntary}
           sub={fmtShare(k.terms ? k.involuntary / k.terms : null) + " of exits"}
         />
         <Kpi
+          onClick={() =>
+            dr.exits(`Retirements · ${p}`, (t) => t.category === "Retirement")
+          }
           label="Retirements"
           value={fmtInt(k.retirement)}
           accent={CATEGORY_COLOR.Retirement}
@@ -763,7 +855,9 @@ export function AttritionView({ model }: { model: Model }) {
         </Panel>
       </div>
       <div className="grid gap-5 lg:grid-cols-3">
-        <Panel title="Exits by segment">
+        <Panel
+          title={`Exits by ${GROUP_BY_LABEL[model.groupBy].toLowerCase()}`}
+        >
           <ExitsBySegment model={model} />
         </Panel>
         <Panel title="Tenure at exit" subtitle="Years from hire to last day">
@@ -771,6 +865,7 @@ export function AttritionView({ model }: { model: Model }) {
         </Panel>
         <Panel title="Top exit reasons">
           <BarList
+            onPick={(n) => dr.exits(n, (t) => t.reason === n)}
             items={model.breakdown.termReason.slice(0, 10)}
             colorOf={(n) =>
               CATEGORY_COLOR[
@@ -811,12 +906,16 @@ export function DefinitionsView({ model }: { model: Model }) {
       "Optional view (toggle in the filter bar) that also removes craft and union classes — Employee Class containing “Craft” or “-Union”, and hire/exit class codes C1–C4, UN and S2 — matching the board deck’s “craft positions not shown”. The default “All employees” view includes them.",
     ],
     [
+      "Group by",
+      "Charts and tables group either by business-unit segment (WM, D&D, Fed Svcs / Intl, ESNS, Corporate) or by new HR division (PSS, RMS, Corporate) — Headcount.NewHRDivision, NewHireCombined.NewDivsion and Termination.NewDivision.",
+    ],
+    [
       "Opening headcount",
       "The last snapshot before January 1 of the selected year (or the first available snapshot in that year).",
     ],
     [
       "New hires",
-      "Catalog_HR.NewHireCombined records with a hire date in the period.",
+      "Catalog_HR.NewHireCombined records with a hire date in the period. No-starts are excluded: anyone terminated within 5 days of their hire date is removed from both new hires and exits.",
     ],
     [
       "Exits",
@@ -878,7 +977,7 @@ export function DefinitionsView({ model }: { model: Model }) {
                 <div className="font-semibold">
                   <SegmentDot
                     segment={s as (typeof SEGMENTS)[number]}
-                    label={SEGMENT_LABEL[s as (typeof SEGMENTS)[number]]}
+                    label={GROUP_LABEL[s as (typeof SEGMENTS)[number]]}
                   />
                 </div>
                 <div className="mt-0.5 pl-4 text-secondary-foreground">

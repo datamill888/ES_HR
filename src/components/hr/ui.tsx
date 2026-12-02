@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { ArrowDownRight, ArrowUpRight, Info, Minus } from "lucide-react";
 
-import { SEGMENT_COLOR, SEGMENT_SHORT, type Segment } from "@/lib/hr/shared";
+import { GROUP_COLOR, GROUP_SHORT, type GroupKey } from "@/lib/hr/shared";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
@@ -68,7 +68,9 @@ export function Kpi({
   accent = "var(--es-blue)",
   hint,
   children,
+  onClick,
 }: {
+  onClick?: () => void;
   label: string;
   value: ReactNode;
   sub?: ReactNode;
@@ -85,7 +87,27 @@ export function Kpi({
         ? "bg-[#fdecec] text-[#b4232c]"
         : "bg-secondary text-secondary-foreground";
   return (
-    <div className="es-card relative overflow-hidden rounded-xl border border-border bg-card px-5 py-4 shadow-[0_1px_2px_rgba(16,40,64,0.04)]">
+    <div
+      className={cx(
+        "es-card relative overflow-hidden rounded-xl border border-border bg-card px-5 py-4 shadow-[0_1px_2px_rgba(16,40,64,0.04)]",
+        onClick &&
+          "cursor-pointer transition-shadow hover:border-es-blue/40 hover:shadow-md",
+      )}
+      onClick={onClick}
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={
+        onClick
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onClick();
+              }
+            }
+          : undefined
+      }
+      title={onClick ? "Click for the detail" : undefined}
+    >
       <span
         className="absolute inset-y-0 left-0 w-1"
         style={{ background: accent }}
@@ -133,16 +155,16 @@ export function SegmentDot({
   segment,
   label,
 }: {
-  segment: Segment;
+  segment: GroupKey;
   label?: string;
 }) {
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
       <span
         className="size-2.5 shrink-0 rounded-[3px]"
-        style={{ background: SEGMENT_COLOR[segment] }}
+        style={{ background: GROUP_COLOR[segment] }}
       />
-      {label ?? SEGMENT_SHORT[segment]}
+      {label ?? GROUP_SHORT[segment]}
     </span>
   );
 }
@@ -194,7 +216,10 @@ export function BarList({
   max,
   format = (n: number) => n.toLocaleString("en-US"),
   total,
+  onPick,
 }: {
+  /** Makes each row clickable (opens its detail). */
+  onPick?: (name: string) => void;
   items: { name: string; value: number }[];
   color?: string;
   colorOf?: (name: string) => string;
@@ -209,7 +234,13 @@ export function BarList({
       {items.map((i) => (
         <li
           key={i.name}
-          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 text-[13px]"
+          className={cx(
+            "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 text-[13px]",
+            onPick &&
+              "-mx-1.5 cursor-pointer rounded-md px-1.5 py-0.5 hover:bg-es-blue/5",
+          )}
+          onClick={onPick ? () => onPick(i.name) : undefined}
+          title={onPick ? `${i.name} — click for the detail` : undefined}
         >
           <div className="min-w-0">
             <div className="truncate text-es-ink" title={i.name}>

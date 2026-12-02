@@ -117,6 +117,43 @@ export function classGroupOf(v: string | null | undefined): ClassGroup {
   return CLASS_CODE_GROUP[code] ?? "Employee";
 }
 
+// ---------------------------------------------------------------- grouping
+
+/** Charts can group by business-unit segment or by new HR division. */
+export type GroupBy = "segment" | "division";
+export type GroupKey = Segment | Division;
+
+export const GROUP_BY_LABEL: Record<GroupBy, string> = {
+  segment: "Business unit",
+  division: "Division",
+};
+
+const DIVISION_LABEL: Record<Division, string> = {
+  PSS: "PSS",
+  RMS: "RMS",
+  Corporate: "Corporate",
+  Unassigned: "Unassigned",
+};
+const DIVISION_COLOR: Record<Division, string> = {
+  PSS: "#0078AE",
+  RMS: "#ED7D31",
+  Corporate: "#70AD47",
+  Unassigned: "#A5ADB4",
+};
+
+export const GROUP_LABEL: Record<GroupKey, string> = {
+  ...SEGMENT_LABEL,
+  ...DIVISION_LABEL,
+};
+export const GROUP_SHORT: Record<GroupKey, string> = {
+  ...SEGMENT_SHORT,
+  ...DIVISION_LABEL,
+};
+export const GROUP_COLOR: Record<GroupKey, string> = {
+  ...SEGMENT_COLOR,
+  ...DIVISION_COLOR,
+};
+
 export const CATEGORIES = [
   "Voluntary",
   "Involuntary",

@@ -9,8 +9,14 @@ import {
 } from "lucide-react";
 
 import type { Model } from "@/lib/hr/model";
-import { SEGMENT_LABEL, VOL_TURNOVER_THRESHOLD } from "@/lib/hr/shared";
+import {
+  GROUP_BY_LABEL,
+  GROUP_LABEL,
+  GROUP_SHORT,
+  VOL_TURNOVER_THRESHOLD,
+} from "@/lib/hr/shared";
 
+import { useDrillers } from "./drill-context";
 import { downloadCsv, fmtDelta, fmtInt, fmtPct, toCsv } from "./format";
 import { SegmentDot, cx } from "./ui";
 
@@ -220,7 +226,10 @@ export function DataTable<T>({
 
 /** Segment scorecard: the board's per-division table, computed live. */
 export function SegmentScorecard({ model }: { model: Model }) {
+  const dr = useDrillers(model);
   const rows = model.hcBySegment;
+  const link =
+    "cursor-pointer underline decoration-dotted decoration-1 underline-offset-4 hover:text-es-blue";
   const tot = rows.reduce(
     (a, r) => ({
       hc: a.hc + r.hc,
@@ -236,7 +245,9 @@ export function SegmentScorecard({ model }: { model: Model }) {
       <table className="w-full min-w-[560px] border-collapse text-[13px]">
         <thead>
           <tr className="border-b border-border text-left text-[11px] uppercase tracking-wider text-secondary-foreground">
-            <th className="py-2 pr-2 font-semibold">Segment</th>
+            <th className="py-2 pr-2 font-semibold">
+              {GROUP_BY_LABEL[model.groupBy]}
+            </th>
             <th className="py-2 px-2 text-right font-semibold">Opening</th>
             <th className="py-2 px-2 text-right font-semibold">Hires</th>
             <th className="py-2 px-2 text-right font-semibold">Exits</th>
@@ -256,7 +267,7 @@ export function SegmentScorecard({ model }: { model: Model }) {
               <tr key={r.segment} className="border-b border-separator">
                 <td
                   className="py-2.5 pr-2 font-medium"
-                  title={SEGMENT_LABEL[r.segment]}
+                  title={GROUP_LABEL[r.segment]}
                 >
                   <SegmentDot segment={r.segment} />
                 </td>
@@ -264,13 +275,43 @@ export function SegmentScorecard({ model }: { model: Model }) {
                   {fmtInt(r.start)}
                 </td>
                 <td className="tabular py-2.5 px-2 text-right">
-                  {fmtInt(r.hires)}
+                  <span
+                    className={link}
+                    onClick={() =>
+                      dr.hires(
+                        `New hires · ${GROUP_SHORT[r.segment]}`,
+                        (h) => h.group === r.segment,
+                      )
+                    }
+                  >
+                    {fmtInt(r.hires)}
+                  </span>
                 </td>
                 <td className="tabular py-2.5 px-2 text-right">
-                  {fmtInt(r.terms)}
+                  <span
+                    className={link}
+                    onClick={() =>
+                      dr.exits(
+                        `Exits · ${GROUP_SHORT[r.segment]}`,
+                        (t) => t.group === r.segment,
+                      )
+                    }
+                  >
+                    {fmtInt(r.terms)}
+                  </span>
                 </td>
                 <td className="tabular py-2.5 px-2 text-right font-semibold">
-                  {fmtInt(r.hc)}
+                  <span
+                    className={link}
+                    onClick={() =>
+                      dr.employees(
+                        `Headcount · ${GROUP_SHORT[r.segment]}`,
+                        (e) => e.group === r.segment,
+                      )
+                    }
+                  >
+                    {fmtInt(r.hc)}
+                  </span>
                 </td>
                 <td
                   className={cx(

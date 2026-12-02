@@ -796,7 +796,7 @@ export function buildSlides(deck: Deck, logo: string): SlideSpec[] {
     const p = (n: number | null) => (n == null ? "—" : `${n.toFixed(1)}%`);
     slides.push({
       els: [
-        ...frame(deck, logo, 7, "Segment Scorecard", filterLine),
+        ...frame(deck, logo, 7, `${deck.groupLabel} Scorecard`, filterLine),
         {
           kind: "table",
           x: M,
@@ -805,7 +805,7 @@ export function buildSlides(deck: Deck, logo: string): SlideSpec[] {
           colW: [0.3, 0.12, 0.11, 0.11, 0.12, 0.11, 0.13],
           rowH: 0.48,
           header: [
-            "Segment",
+            deck.groupLabel,
             `Headcount ${deck.startLabel}`,
             "New hires",
             "Exits",
