@@ -6,6 +6,8 @@ import {
   cleanDepartment,
   isDataCorrection,
   segmentOf,
+  divisionOf,
+  classGroupOf,
   type EmployeeRow,
   type HireHistoryRow,
   type HireRow,
@@ -66,22 +68,26 @@ async function loadSnapshots(
     d: string;
     bu: string | null;
     craft: number;
+    div: string | null;
+    cls: string | null;
     hc: number;
   }>(
     request,
     // Each person counts once per snapshot, even with several assignments
     // in different business units.
-    `SELECT d, bu, craft, COUNT(*)::float8 AS hc
+    `SELECT d, bu, craft, div, cls, COUNT(*)::float8 AS hc
      FROM (
        SELECT CAST("Snp_Date" AS VARCHAR) AS d,
               "Employee_Id" AS id,
               MIN("businessUnit") AS bu,
+              MIN("NewHRDivision") AS div,
+              MIN("Employee_Class") AS cls,
               MAX(CASE WHEN ${HC_CRAFT} THEN 1 ELSE 0 END) AS craft
        FROM ${HEADCOUNT}
        WHERE "Snp_Date" IS NOT NULL AND ${HC_SCOPE}
        GROUP BY 1, 2
      ) e
-     GROUP BY 1, 2, 3`,
+     GROUP BY 1, 2, 3, 4, 5`,
   );
   const merged = new Map<string, SnapshotPoint>();
   let asOf: string | null = null;
@@ -89,8 +95,17 @@ async function loadSnapshots(
     const date = s(r.d).slice(0, 10);
     const segment = segmentOf(r.bu);
     const core = Number(r.craft) === 0;
-    const key = `${date}|${segment}|${core}`;
-    const p = merged.get(key) ?? { date, segment, core, hc: 0 };
+    const division = divisionOf(r.div);
+    const classGroup = classGroupOf(r.cls);
+    const key = `${date}|${segment}|${core}|${division}|${classGroup}`;
+    const p = merged.get(key) ?? {
+      date,
+      segment,
+      division,
+      classGroup,
+      core,
+      hc: 0,
+    };
     p.hc += Number(r.hc) || 0;
     merged.set(key, p);
     if (!asOf || date > asOf) asOf = date;
@@ -116,6 +131,7 @@ async function loadRoster(
             "Employee_Class" AS employee_class,
             "label_localized" AS employment_type,
             "businessUnit" AS bu,
+            "NewHRDivision" AS division,
             CAST("Isprimaryassignment" AS VARCHAR) AS is_primary,
             to_char("Hiredate", 'YYYY-MM-DD') AS hire_date,
             FLOOR(("Snp_Date" - CAST("Dateofbirth" AS DATE)) / 365.25)::float8 AS age,
@@ -146,6 +162,8 @@ async function loadRoster(
         employmentType: s(r.employment_type),
         businessUnit: s(r.bu),
         segment: segmentOf(s(r.bu)),
+        division: divisionOf(s(r.division)),
+        classGroup: classGroupOf(s(r.employee_class)),
         core: Number(r.craft) === 0,
         hireDate: s(r.hire_date),
         age: Number.isFinite(age) ? age : null,
@@ -161,6 +179,7 @@ async function loadHires(request: Request): Promise<HireRow[]> {
     `SELECT "EmployeeID" AS id, "FirstName" AS first_name, "LastName" AS last_name,
             "Jobtitle" AS title, "Department" AS department, "Location" AS location,
             "EmploymentClass" AS employee_class, "BusinessUnit" AS bu,
+            "NewDivsion" AS division,
             to_char("Hiredate", 'YYYY-MM-DD') AS hire_date
      FROM ${HIRES}
      WHERE "Hiredate" IS NOT NULL`,
@@ -176,6 +195,8 @@ async function loadHires(request: Request): Promise<HireRow[]> {
       employeeClass: cls,
       businessUnit: s(r.bu),
       segment: segmentOf(s(r.bu)),
+      division: divisionOf(s(r.division)),
+      classGroup: classGroupOf(cls),
       core: isCoreClass(cls),
       hireDate: s(r.hire_date),
     };
@@ -190,6 +211,7 @@ async function loadTerms(request: Request): Promise<TermRow[]> {
     `SELECT "EmpemploymentPersonidexternal" AS id, "FirstName" AS first_name,
             "LastName" AS last_name, "Jobtitle" AS title, "Department" AS department,
             "EmploymentClass" AS employee_class, "BusinessUnit" AS bu,
+            "NewDivision" AS division,
             to_char("Hiredate", 'YYYY-MM-DD') AS hire_date,
             to_char("Terminationdate", 'YYYY-MM-DD') AS term_date,
             "Term_Reason" AS reason, "TermDescription" AS description
@@ -212,6 +234,8 @@ async function loadTerms(request: Request): Promise<TermRow[]> {
       employeeClass: cls,
       businessUnit: s(r.bu),
       segment: segmentOf(s(r.bu)),
+      division: divisionOf(s(r.division)),
+      classGroup: classGroupOf(cls),
       core: isCoreClass(cls),
       hireDate: s(r.hire_date),
       // The feed records the day after the last day worked.

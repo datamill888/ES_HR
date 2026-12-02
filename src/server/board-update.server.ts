@@ -6,6 +6,7 @@ import { db, hasDatabase } from "./db";
 
 import {
   boardContentSchema,
+  normalizeContent,
   type BoardUpdateState,
   type Revision,
   type RevisionMeta,
@@ -34,7 +35,9 @@ function toMeta(r: {
 
 function parseContent(value: unknown) {
   const parsed = boardContentSchema.safeParse(value);
-  return parsed.success ? parsed.data : { sections: [] };
+  return normalizeContent(
+    parsed.success ? parsed.data : { headline: "", sections: [] },
+  );
 }
 
 export class StaleEditError extends Error {}
@@ -106,16 +109,18 @@ export async function saveBoardUpdate(
         "Someone saved a newer version while you were editing. Reload to see it, then reapply your changes.",
       );
     }
+    const normalized = normalizeContent(input.content);
     const content = {
-      sections: input.content.sections
+      headline: normalized.headline.trim(),
+      sections: normalized.sections
         .map((s) => ({
           ...s,
           title: s.title.trim(),
-          items: s.items
-            .map((i) => ({ ...i, text: i.text.trim(), note: i.note.trim() }))
-            .filter((i) => i.text || i.note),
+          headline: s.headline.trim(),
+          body: s.body.replace(/\r/g, "").replace(/\s+$/, ""),
+          items: [],
         }))
-        .filter((s) => s.title || s.items.length),
+        .filter((s) => s.title || s.headline || s.body),
     };
     const [row] = await tx
       .insert(rev)

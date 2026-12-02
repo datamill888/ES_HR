@@ -16,11 +16,19 @@ export const boardItemSchema = z.object({
 
 export const boardSectionSchema = z.object({
   id: z.string().min(1).max(64),
+  /** Category, e.g. "Workforce". */
   title: z.string().max(200),
-  items: z.array(boardItemSchema).max(100),
+  /** Optional one-line headline shown under the category. */
+  headline: z.string().max(300).default(""),
+  /** Open text. Lines starting with "-", "*" or "•" are bullets. */
+  body: z.string().max(8000).default(""),
+  /** Legacy structured items (versions saved before open text); read-only. */
+  items: z.array(boardItemSchema).max(100).default([]),
 });
 
 export const boardContentSchema = z.object({
+  /** Optional key message for the whole update. */
+  headline: z.string().max(300).default(""),
   sections: z.array(boardSectionSchema).max(30),
 });
 
@@ -59,125 +67,204 @@ export interface BoardUpdateState {
 
 /** Starting content, taken from the current HR board slide. */
 export const DEFAULT_BOARD_CONTENT: BoardContent = {
+  headline: "",
   sections: [
     {
       id: "workforce",
       title: "Workforce",
-      items: [
-        {
-          id: "w1",
-          text: "Voluntary turnover trending under 10%",
-          date: "",
-          note: "",
-        },
-        {
-          id: "w2",
-          text: "Craft recruiting continued success",
-          date: "",
-          note: "",
-        },
-      ],
+      headline: "",
+      body: "- Voluntary turnover trending under 10%\n- Craft recruiting continued success",
+      items: [],
     },
     {
       id: "filled",
       title: "Staffing — Key Positions Filled",
-      items: [
-        {
-          id: "f1",
-          text: "Mariella Zhivkova – Controller",
-          date: "",
-          note: "",
-        },
-        { id: "f2", text: "Tracy Honeycutt – VP, QA", date: "", note: "" },
-      ],
+      headline: "",
+      body: "- Mariella Zhivkova – Controller\n- Tracy Honeycutt – VP, QA",
+      items: [],
     },
     {
       id: "open",
       title: "Staffing — Key Open Positions",
-      items: [
-        { id: "o1", text: "VP, Nuclear Projects – ESNS", date: "", note: "" },
-        { id: "o2", text: "Labor Relations Manager", date: "", note: "" },
-      ],
+      headline: "",
+      body: "- VP, Nuclear Projects – ESNS\n- Labor Relations Manager",
+      items: [],
     },
     {
       id: "hires",
       title: "New Hires (including ESNS)",
-      items: [
-        { id: "h1", text: "YTD 2026: 295", date: "", note: "" },
-        { id: "h2", text: "Not including union hires", date: "", note: "" },
-      ],
+      headline: "",
+      body: "- YTD 2026: 295\n- Not including union hires",
+      items: [],
     },
   ],
 };
 
-// ---------------------------------------------------------------- diffing
+const legacyLine = (i: BoardItem) =>
+  `- ${i.text}${i.date ? ` (${i.date})` : ""}${i.note ? ` — ${i.note}` : ""}`;
 
-export type ItemChange =
-  | { kind: "added"; section: string; item: BoardItem }
-  | { kind: "removed"; section: string; item: BoardItem }
-  | { kind: "changed"; section: string; item: BoardItem; before: BoardItem };
-
-export interface ContentDiff {
-  items: ItemChange[];
-  sectionsAdded: string[];
-  sectionsRemoved: string[];
-  sectionsRenamed: { from: string; to: string }[];
+/** Upgrades versions saved with structured items to open text. */
+export function normalizeContent(
+  c: BoardContent | null | undefined,
+): BoardContent {
+  if (!c) return DEFAULT_BOARD_CONTENT;
+  return {
+    headline: c.headline ?? "",
+    sections: (c.sections ?? []).map((s) => {
+      const legacy = (s.items ?? []).filter((i) => i.text.trim());
+      const body =
+        (s.body ?? "").trim() || !legacy.length
+          ? (s.body ?? "")
+          : legacy.map(legacyLine).join("\n");
+      return {
+        id: s.id,
+        title: s.title,
+        headline: s.headline ?? "",
+        body,
+        items: [],
+      };
+    }),
+  };
 }
 
-/** What changed from `before` to `after`, matched by section and item id. */
+export type BodyLine = { kind: "bullet" | "text" | "gap"; text: string };
+
+/** Splits open text into bullets, paragraphs and blank-line gaps. */
+export function parseBody(body: string): BodyLine[] {
+  const out: BodyLine[] = [];
+  for (const raw of body.replace(/\r/g, "").split("\n")) {
+    const line = raw.trim();
+    if (!line) {
+      if (out.length && out[out.length - 1].kind !== "gap")
+        out.push({ kind: "gap", text: "" });
+      continue;
+    }
+    const m = /^[-*•▪□]\s*(.*)$/.exec(line);
+    out.push(m ? { kind: "bullet", text: m[1] } : { kind: "text", text: line });
+  }
+  while (out.length && out[out.length - 1].kind === "gap") out.pop();
+  return out;
+}
+
+// ---------------------------------------------------------------- diffing
+
+export type LineChange = { kind: "same" | "added" | "removed"; text: string };
+
+/** Line-level diff (longest common subsequence). */
+export function diffLines(before: string, after: string): LineChange[] {
+  const a = before
+    .split("\n")
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim());
+  const b = after
+    .split("\n")
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim());
+  const n = a.length;
+  const m = b.length;
+  const dp = Array.from({ length: n + 1 }, () =>
+    new Array<number>(m + 1).fill(0),
+  );
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--)
+      dp[i][j] =
+        a[i] === b[j]
+          ? dp[i + 1][j + 1] + 1
+          : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const out: LineChange[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) {
+      out.push({ kind: "same", text: b[j] });
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1])
+      out.push({ kind: "removed", text: a[i++] });
+    else out.push({ kind: "added", text: b[j++] });
+  }
+  while (i < n) out.push({ kind: "removed", text: a[i++] });
+  while (j < m) out.push({ kind: "added", text: b[j++] });
+  return out;
+}
+
+export interface SectionDiff {
+  id: string;
+  title: string;
+  status: "added" | "removed" | "changed" | "same";
+  titleBefore?: string;
+  headlineBefore?: string;
+  headline: string;
+  lines: LineChange[];
+}
+
+export interface ContentDiff {
+  headlineBefore: string | null; // null = unchanged
+  sections: SectionDiff[];
+}
+
+/** What changed from `before` to `after`, matched by section id. */
 export function diffContent(
   before: BoardContent | null,
   after: BoardContent,
 ): ContentDiff {
-  const diff: ContentDiff = {
-    items: [],
-    sectionsAdded: [],
-    sectionsRemoved: [],
-    sectionsRenamed: [],
+  const b = before ? normalizeContent(before) : null;
+  const a = normalizeContent(after);
+  const prev = new Map((b?.sections ?? []).map((s) => [s.id, s]));
+  const sections: SectionDiff[] = a.sections.map((s) => {
+    const o = prev.get(s.id);
+    if (!o)
+      return {
+        id: s.id,
+        title: s.title,
+        status: b ? "added" : "same",
+        headline: s.headline,
+        lines: diffLines(b ? "" : s.body, s.body),
+      };
+    const lines = diffLines(o.body, s.body);
+    const changed =
+      o.title !== s.title ||
+      o.headline !== s.headline ||
+      lines.some((l) => l.kind !== "same");
+    return {
+      id: s.id,
+      title: s.title,
+      status: changed ? "changed" : "same",
+      titleBefore: o.title !== s.title ? o.title : undefined,
+      headlineBefore: o.headline !== s.headline ? o.headline : undefined,
+      headline: s.headline,
+      lines,
+    };
+  });
+  const ids = new Set(a.sections.map((s) => s.id));
+  for (const o of b?.sections ?? [])
+    if (!ids.has(o.id))
+      sections.push({
+        id: o.id,
+        title: o.title,
+        status: "removed",
+        headline: o.headline,
+        lines: diffLines(o.body, ""),
+      });
+  return {
+    headlineBefore: b && b.headline !== a.headline ? b.headline : null,
+    sections,
   };
-  const prev = new Map((before?.sections ?? []).map((s) => [s.id, s]));
-  const next = new Map(after.sections.map((s) => [s.id, s]));
-  for (const s of after.sections) {
-    const old = prev.get(s.id);
-    if (!old) {
-      diff.sectionsAdded.push(s.title);
-      for (const item of s.items)
-        diff.items.push({ kind: "added", section: s.title, item });
-      continue;
-    }
-    if (old.title !== s.title)
-      diff.sectionsRenamed.push({ from: old.title, to: s.title });
-    const oldItems = new Map(old.items.map((i) => [i.id, i]));
-    const newIds = new Set(s.items.map((i) => i.id));
-    for (const item of s.items) {
-      const o = oldItems.get(item.id);
-      if (!o) diff.items.push({ kind: "added", section: s.title, item });
-      else if (
-        o.text !== item.text ||
-        o.date !== item.date ||
-        o.note !== item.note
-      )
-        diff.items.push({ kind: "changed", section: s.title, item, before: o });
-    }
-    for (const o of old.items)
-      if (!newIds.has(o.id))
-        diff.items.push({ kind: "removed", section: s.title, item: o });
-  }
-  for (const s of before?.sections ?? []) {
-    if (next.has(s.id)) continue;
-    diff.sectionsRemoved.push(s.title);
-    for (const item of s.items)
-      diff.items.push({ kind: "removed", section: s.title, item });
-  }
-  return diff;
 }
 
 export function diffCount(d: ContentDiff) {
-  return {
-    added: d.items.filter((c) => c.kind === "added").length,
-    removed: d.items.filter((c) => c.kind === "removed").length,
-    changed:
-      d.items.filter((c) => c.kind === "changed").length +
-      d.sectionsRenamed.length,
-  };
+  let added = 0;
+  let removed = 0;
+  let changed = d.headlineBefore != null ? 1 : 0;
+  for (const s of d.sections) {
+    for (const l of s.lines) {
+      if (l.kind === "added") added++;
+      else if (l.kind === "removed") removed++;
+    }
+    if (s.titleBefore !== undefined) changed++;
+    if (s.headlineBefore !== undefined) changed++;
+    if (s.status === "added" && !s.lines.length) added++;
+    if (s.status === "removed" && !s.lines.length) removed++;
+  }
+  return { added, removed, changed };
 }

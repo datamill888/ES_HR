@@ -7,6 +7,8 @@ import {
   tenureBand,
   yearsBetween,
   type Category,
+  type ClassGroup,
+  type Division,
   type EmployeeRow,
   type HireRow,
   type HrPayload,
@@ -20,6 +22,8 @@ export interface Filters {
   segments: Segment[]; // empty = all
   scope: Scope;
   year: number;
+  divisions?: Division[]; // empty = all
+  classes?: ClassGroup[]; // empty = all
 }
 
 const ALL_SEGMENTS: Segment[] = [...SEGMENTS, "Other"];
@@ -108,6 +112,8 @@ export interface Model {
     department: Counted[];
     location: Counted[];
     employeeClass: Counted[];
+    division: Counted[];
+    classGroup: Counted[];
     employmentType: Counted[];
     country: Counted[];
     tenure: Counted[];
@@ -175,8 +181,18 @@ export function buildModel(p: HrPayload, f: Filters): Model {
   const segSet = new Set<Segment>(
     f.segments.length ? f.segments : ALL_SEGMENTS,
   );
-  const inScope = (r: { segment: Segment; core: boolean }) =>
-    segSet.has(r.segment) && (f.scope === "all" || r.core);
+  const divSet = f.divisions?.length ? new Set(f.divisions) : null;
+  const clsSet = f.classes?.length ? new Set(f.classes) : null;
+  const inScope = (r: {
+    segment: Segment;
+    core: boolean;
+    division: Division;
+    classGroup: ClassGroup;
+  }) =>
+    segSet.has(r.segment) &&
+    (f.scope === "all" || r.core) &&
+    (!divSet || divSet.has(r.division)) &&
+    (!clsSet || clsSet.has(r.classGroup));
 
   const asOf = p.asOf;
   const asOfYear = asOf ? Number(asOf.slice(0, 4)) : f.year;
@@ -470,6 +486,8 @@ export function buildModel(p: HrPayload, f: Filters): Model {
       department: countBy(roster, (r) => r.department, 12),
       location: countBy(roster, (r) => r.location, 12),
       employeeClass: countBy(roster, (r) => r.employeeClass),
+      division: countBy(roster, (r) => r.division),
+      classGroup: countBy(roster, (r) => r.classGroup),
       employmentType: countBy(roster, (r) => r.employmentType),
       country: countBy(roster, (r) => r.country),
       tenure: ordered(

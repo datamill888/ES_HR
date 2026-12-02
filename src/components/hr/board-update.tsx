@@ -2,11 +2,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDown,
   ArrowUp,
-  CalendarDays,
+  FileDown,
   History,
-  MessageSquarePlus,
   Pencil,
   Plus,
+  Presentation,
   RotateCcw,
   Save,
   Trash2,
@@ -18,10 +18,12 @@ import {
   DEFAULT_BOARD_CONTENT,
   diffContent,
   diffCount,
+  normalizeContent,
+  parseBody,
   type BoardContent,
-  type BoardItem,
   type BoardSection,
   type ContentDiff,
+  type LineChange,
   type Revision,
   type RevisionMeta,
 } from "@/lib/hr/board-update";
@@ -30,8 +32,7 @@ import {
   getBoardUpdate,
   saveBoardUpdateFn,
 } from "@/lib/hr/board-update.functions";
-import { formatDate } from "@/lib/hr/shared";
-
+import { useBoardPack } from "./export/context";
 import { Panel, cx } from "./ui";
 
 const KEY = ["board-update"] as const;
@@ -114,124 +115,150 @@ function Btn({
 
 // ---------------------------------------------------------------- read-only rendering
 
-type Mark = "added" | "changed" | null;
-
-function ItemView({
-  item,
-  mark,
-  before,
-}: {
-  item: BoardItem;
-  mark?: Mark;
-  before?: BoardItem;
-}) {
+function Body({ body }: { body: string }) {
+  const lines = parseBody(body);
+  if (!lines.length) return null;
   return (
-    <li
-      className={cx(
-        "flex gap-2.5 rounded-md",
-        mark === "added" && "-mx-2 bg-[#e9f7ec] px-2 py-1",
-        mark === "changed" && "-mx-2 bg-[#fff8e6] px-2 py-1",
+    <div className="space-y-1.5">
+      {lines.map((l, i) =>
+        l.kind === "gap" ? (
+          <div key={i} className="h-1" />
+        ) : l.kind === "bullet" ? (
+          <div key={i} className="flex gap-2.5">
+            <span className="mt-[5px] size-3 shrink-0 rounded-[2px] border-[1.5px] border-es-ink/70" />
+            <span className="text-[14px] leading-snug text-es-ink">
+              {l.text}
+            </span>
+          </div>
+        ) : (
+          <p key={i} className="text-[14px] leading-snug text-es-ink">
+            {l.text}
+          </p>
+        ),
       )}
-    >
-      <span className="mt-[5px] size-3 shrink-0 rounded-[2px] border-[1.5px] border-es-ink/70" />
-      <div className="min-w-0 flex-1">
-        <div className="text-[14px] leading-snug text-es-ink">
-          {item.text}
-          {item.date && (
-            <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-secondary px-2 py-0.5 align-middle text-[11px] font-medium text-secondary-foreground">
-              <CalendarDays className="size-3" />
-              {formatDate(item.date)}
-            </span>
-          )}
-          {mark === "added" && (
-            <span className="ml-2 text-[10px] font-bold uppercase text-[#237a35]">
-              New
-            </span>
-          )}
-          {mark === "changed" && (
-            <span className="ml-2 text-[10px] font-bold uppercase text-[#a86b00]">
-              Edited
-            </span>
-          )}
-        </div>
-        {item.note && (
-          <div className="mt-0.5 text-[12.5px] leading-snug text-secondary-foreground">
-            {item.note}
+    </div>
+  );
+}
+
+function LineDiff({ lines }: { lines: LineChange[] }) {
+  return (
+    <div className="space-y-1">
+      {lines.map((l, i) => {
+        const text = l.text.replace(/^\s*[-*•▪□]\s*/, "");
+        return (
+          <div
+            key={i}
+            className={cx(
+              "flex gap-2.5 rounded-md text-[13.5px] leading-snug",
+              l.kind === "added" &&
+                "-mx-2 bg-[#e9f7ec] px-2 py-0.5 text-es-ink",
+              l.kind === "removed" &&
+                "-mx-2 bg-[#fdecec] px-2 py-0.5 text-[#b4232c] line-through",
+              l.kind === "same" && "text-es-ink",
+            )}
+          >
+            <span className="mt-[4px] size-3 shrink-0 rounded-[2px] border-[1.5px] border-current opacity-60" />
+            <span className="min-w-0 flex-1">{text}</span>
+            {l.kind !== "same" && (
+              <span className="ml-auto shrink-0 text-[10px] font-bold uppercase no-underline">
+                {l.kind === "added" ? "New" : "Removed"}
+              </span>
+            )}
           </div>
-        )}
-        {mark === "changed" && before && (
-          <div className="mt-0.5 text-[12px] text-secondary-foreground line-through decoration-[#b4232c]/60">
-            {before.text}
-            {before.date ? ` · ${formatDate(before.date)}` : ""}
-            {before.note ? ` — ${before.note}` : ""}
-          </div>
-        )}
-      </div>
-    </li>
+        );
+      })}
+    </div>
   );
 }
 
 function ContentView({
-  content,
+  content: raw,
   diff,
 }: {
   content: BoardContent;
   diff?: ContentDiff;
 }) {
-  const marks = new Map<string, { mark: Mark; before?: BoardItem }>();
-  const removedBySection = new Map<string, BoardItem[]>();
-  for (const c of diff?.items ?? []) {
-    if (c.kind === "added") marks.set(c.item.id, { mark: "added" });
-    else if (c.kind === "changed")
-      marks.set(c.item.id, { mark: "changed", before: c.before });
-    else
-      removedBySection.set(c.section, [
-        ...(removedBySection.get(c.section) ?? []),
-        c.item,
-      ]);
+  const content = normalizeContent(raw);
+  if (diff) {
+    return (
+      <div className="space-y-4">
+        {(content.headline || diff.headlineBefore != null) && (
+          <div className="rounded-lg bg-es-blue/5 px-3 py-2">
+            <div className="text-[15px] font-semibold text-es-blue">
+              {content.headline || "—"}
+            </div>
+            {diff.headlineBefore != null && (
+              <div className="text-xs text-secondary-foreground line-through">
+                {diff.headlineBefore || "(no key message)"}
+              </div>
+            )}
+          </div>
+        )}
+        {diff.sections.map((s) => (
+          <div
+            key={s.id}
+            className={cx(s.status === "removed" && "opacity-80")}
+          >
+            <div className="mb-1 flex items-center gap-2 text-[14px] font-semibold text-es-ink">
+              <span className={cx(s.status === "removed" && "line-through")}>
+                {s.title || "Untitled category"}
+              </span>
+              {s.status !== "same" && (
+                <span
+                  className={cx(
+                    "rounded-full px-1.5 text-[10px] font-bold uppercase",
+                    s.status === "added" && "bg-[#e9f7ec] text-[#237a35]",
+                    s.status === "removed" && "bg-[#fdecec] text-[#b4232c]",
+                    s.status === "changed" && "bg-[#fff8e6] text-[#a86b00]",
+                  )}
+                >
+                  {s.status === "changed" ? "Edited" : s.status}
+                </span>
+              )}
+              {s.titleBefore !== undefined && (
+                <span className="text-xs font-normal text-secondary-foreground line-through">
+                  {s.titleBefore}
+                </span>
+              )}
+            </div>
+            {(s.headline || s.headlineBefore) && (
+              <div className="mb-1 text-[13px] font-semibold text-es-blue">
+                {s.headline}
+                {s.headlineBefore !== undefined && (
+                  <span className="ml-2 font-normal text-secondary-foreground line-through">
+                    {s.headlineBefore}
+                  </span>
+                )}
+              </div>
+            )}
+            <LineDiff lines={s.lines} />
+          </div>
+        ))}
+      </div>
+    );
   }
-  const removedSections = new Set(diff?.sectionsRemoved ?? []);
-  if (!content.sections.length && !removedSections.size)
+  if (!content.sections.length && !content.headline)
     return <p className="text-sm text-secondary-foreground">No notes yet.</p>;
   return (
     <div className="space-y-4">
+      {content.headline && (
+        <div className="rounded-lg border-l-4 border-es-green bg-es-blue/5 px-3 py-2 text-[15px] font-semibold leading-snug text-es-blue">
+          {content.headline}
+        </div>
+      )}
       {content.sections.map((s) => (
         <div key={s.id}>
-          <div className="mb-1.5 text-[14px] font-semibold text-es-ink">
-            {s.title || "Untitled section"}
+          <div className="text-[14px] font-semibold text-es-ink">
+            {s.title || "Untitled category"}
           </div>
-          <ul className="space-y-1.5 pl-1">
-            {s.items.map((i) => (
-              <ItemView
-                key={i.id}
-                item={i}
-                mark={marks.get(i.id)?.mark}
-                before={marks.get(i.id)?.before}
-              />
-            ))}
-            {(removedBySection.get(s.title) ?? []).map((i) => (
-              <li
-                key={`rm-${i.id}`}
-                className="-mx-2 flex gap-2.5 rounded-md bg-[#fdecec] px-2 py-1"
-              >
-                <span className="mt-[5px] size-3 shrink-0 rounded-[2px] border-[1.5px] border-[#b4232c]/60" />
-                <span className="text-[13px] text-[#b4232c] line-through">
-                  {i.text}
-                </span>
-                <span className="ml-auto text-[10px] font-bold uppercase text-[#b4232c]">
-                  Removed
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-      {[...removedSections].map((title) => (
-        <div
-          key={`rms-${title}`}
-          className="rounded-md bg-[#fdecec] px-2 py-1.5 text-[13px] text-[#b4232c]"
-        >
-          Section removed: <span className="line-through">{title}</span>
+          {s.headline && (
+            <div className="mt-0.5 text-[13px] font-semibold text-es-blue">
+              {s.headline}
+            </div>
+          )}
+          <div className="mt-1.5 pl-1">
+            <Body body={s.body} />
+          </div>
         </div>
       ))}
     </div>
@@ -239,6 +266,11 @@ function ContentView({
 }
 
 // ---------------------------------------------------------------- editor
+
+const fieldLabel =
+  "text-[11px] font-semibold uppercase tracking-wider text-secondary-foreground";
+const inputCls =
+  "mt-1 h-9 w-full rounded-lg border border-border bg-white px-3 text-sm outline-none focus:border-es-blue focus:ring-2 focus:ring-es-blue/20";
 
 function Editor({
   initial,
@@ -252,17 +284,11 @@ function Editor({
   onDone: () => void;
 }) {
   const qc = useQueryClient();
-  const [draft, setDraft] = useState<BoardContent>(() => clone(initial));
+  const [draft, setDraft] = useState<BoardContent>(() =>
+    clone(normalizeContent(initial)),
+  );
   const [period, setPeriod] = useState(initialPeriod);
   const [summary, setSummary] = useState("");
-  const [openNotes, setOpenNotes] = useState<Set<string>>(
-    () =>
-      new Set(
-        initial.sections.flatMap((s) =>
-          s.items.filter((i) => i.note).map((i) => i.id),
-        ),
-      ),
-  );
 
   const save = useMutation({
     mutationFn: () =>
@@ -284,8 +310,8 @@ function Editor({
     if (j < 0 || j >= arr.length) return;
     [arr[i], arr[j]] = [arr[j], arr[i]];
   };
-  const setItem = (si: number, ii: number, patch: Partial<BoardItem>) =>
-    update((c) => Object.assign(c.sections[si].items[ii], patch));
+  const setSection = (si: number, patch: Partial<BoardSection>) =>
+    update((c) => Object.assign(c.sections[si], patch));
 
   const changes = diffCount(diffContent(initial, draft));
   const dirty =
@@ -294,17 +320,26 @@ function Editor({
 
   return (
     <div className="flex flex-col gap-4">
-      <label className="block">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-secondary-foreground">
-          Reporting period
-        </span>
-        <input
-          value={period}
-          onChange={(e) => setPeriod(e.target.value)}
-          placeholder="e.g. Q4 2026 Board"
-          className="mt-1 h-9 w-full rounded-lg border border-border bg-white px-3 text-sm outline-none focus:border-es-blue focus:ring-2 focus:ring-es-blue/20"
-        />
-      </label>
+      <div className="grid gap-3 sm:grid-cols-[1fr_2fr]">
+        <label className="block">
+          <span className={fieldLabel}>Reporting period</span>
+          <input
+            value={period}
+            onChange={(e) => setPeriod(e.target.value)}
+            placeholder="e.g. Q4 2026 Board"
+            className={inputCls}
+          />
+        </label>
+        <label className="block">
+          <span className={fieldLabel}>Key message (optional)</span>
+          <input
+            value={draft.headline}
+            onChange={(e) => update((c) => void (c.headline = e.target.value))}
+            placeholder="e.g. Turnover remains under 10%; craft hiring ahead of plan"
+            className={inputCls}
+          />
+        </label>
+      </div>
 
       {draft.sections.map((s: BoardSection, si) => (
         <div
@@ -314,129 +349,47 @@ function Editor({
           <div className="flex items-center gap-1">
             <input
               value={s.title}
-              onChange={(e) =>
-                update((c) => void (c.sections[si].title = e.target.value))
-              }
-              placeholder="Section title"
+              onChange={(e) => setSection(si, { title: e.target.value })}
+              placeholder="Category (e.g. Workforce)"
               className="h-9 min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 text-[14px] font-semibold outline-none hover:border-border focus:border-es-blue focus:bg-white"
             />
             <IconButton
-              title="Move section up"
+              title="Move category up"
               disabled={si === 0}
               onClick={() => update((c) => move(c.sections, si, -1))}
             >
               <ArrowUp className="size-4" />
             </IconButton>
             <IconButton
-              title="Move section down"
+              title="Move category down"
               disabled={si === draft.sections.length - 1}
               onClick={() => update((c) => move(c.sections, si, 1))}
             >
               <ArrowDown className="size-4" />
             </IconButton>
             <IconButton
-              title="Delete section"
+              title="Delete category"
               tone="danger"
               onClick={() => update((c) => void c.sections.splice(si, 1))}
             >
               <Trash2 className="size-4" />
             </IconButton>
           </div>
-          <ul className="mt-2 space-y-2">
-            {s.items.map((it, ii) => (
-              <li
-                key={it.id}
-                className="rounded-md bg-white p-2 shadow-[0_0_0_1px_var(--border)]"
-              >
-                <div className="flex flex-wrap items-center gap-1">
-                  <input
-                    value={it.text}
-                    onChange={(e) => setItem(si, ii, { text: e.target.value })}
-                    placeholder="Item text"
-                    className="h-8 min-w-48 flex-1 rounded-md border border-border px-2 text-[13px] outline-none focus:border-es-blue"
-                  />
-                  <input
-                    type="date"
-                    value={it.date}
-                    onChange={(e) => setItem(si, ii, { date: e.target.value })}
-                    title="Optional date (e.g. date filled or opened)"
-                    className="h-8 w-[138px] rounded-md border border-border px-2 text-[12px] text-secondary-foreground outline-none focus:border-es-blue"
-                  />
-                  <IconButton
-                    title={openNotes.has(it.id) ? "Hide note" : "Add a note"}
-                    onClick={() =>
-                      setOpenNotes((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(it.id)) next.delete(it.id);
-                        else next.add(it.id);
-                        return next;
-                      })
-                    }
-                  >
-                    <MessageSquarePlus
-                      className={cx(
-                        "size-4",
-                        (openNotes.has(it.id) || it.note) && "text-es-blue",
-                      )}
-                    />
-                  </IconButton>
-                  <IconButton
-                    title="Move up"
-                    disabled={ii === 0}
-                    onClick={() =>
-                      update((c) => move(c.sections[si].items, ii, -1))
-                    }
-                  >
-                    <ArrowUp className="size-4" />
-                  </IconButton>
-                  <IconButton
-                    title="Move down"
-                    disabled={ii === s.items.length - 1}
-                    onClick={() =>
-                      update((c) => move(c.sections[si].items, ii, 1))
-                    }
-                  >
-                    <ArrowDown className="size-4" />
-                  </IconButton>
-                  <IconButton
-                    title="Delete item"
-                    tone="danger"
-                    onClick={() =>
-                      update((c) => void c.sections[si].items.splice(ii, 1))
-                    }
-                  >
-                    <Trash2 className="size-4" />
-                  </IconButton>
-                </div>
-                {openNotes.has(it.id) && (
-                  <textarea
-                    value={it.note}
-                    onChange={(e) => setItem(si, ii, { note: e.target.value })}
-                    placeholder="Note (context, status, owner…)"
-                    rows={2}
-                    className="mt-2 w-full rounded-md border border-border px-2 py-1.5 text-[12.5px] outline-none focus:border-es-blue"
-                  />
-                )}
-              </li>
-            ))}
-          </ul>
-          <button
-            type="button"
-            onClick={() =>
-              update(
-                (c) =>
-                  void c.sections[si].items.push({
-                    id: newId(),
-                    text: "",
-                    date: "",
-                    note: "",
-                  }),
-              )
+          <input
+            value={s.headline}
+            onChange={(e) => setSection(si, { headline: e.target.value })}
+            placeholder="Headline (optional)"
+            className="mt-2 h-8 w-full rounded-md border border-border bg-white px-2 text-[13px] font-semibold text-es-blue outline-none placeholder:font-normal focus:border-es-blue"
+          />
+          <textarea
+            value={s.body}
+            onChange={(e) => setSection(si, { body: e.target.value })}
+            placeholder={
+              "Write freely. Start a line with - for a bullet.\n- Example bullet\nPlain lines become paragraphs."
             }
-            className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-es-blue hover:underline"
-          >
-            <Plus className="size-3.5" /> Add item
-          </button>
+            rows={Math.min(14, Math.max(4, s.body.split("\n").length + 1))}
+            className="mt-2 w-full rounded-md border border-border bg-white px-2.5 py-2 font-[inherit] text-[13.5px] leading-relaxed outline-none focus:border-es-blue"
+          />
         </div>
       ))}
       <button
@@ -447,18 +400,20 @@ function Editor({
               void c.sections.push({
                 id: newId(),
                 title: "",
-                items: [{ id: newId(), text: "", date: "", note: "" }],
+                headline: "",
+                body: "",
+                items: [],
               }),
           )
         }
         className="inline-flex items-center gap-1 self-start rounded-lg border border-dashed border-border px-3 py-1.5 text-xs font-medium text-es-blue hover:bg-secondary"
       >
-        <Plus className="size-3.5" /> Add section
+        <Plus className="size-3.5" /> Add category
       </button>
 
       <div className="rounded-lg border border-border bg-white p-3">
         <label className="block">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-secondary-foreground">
+          <span className={fieldLabel}>
             What changed?{" "}
             <span className="font-normal normal-case tracking-normal">
               (saved in the history)
@@ -468,13 +423,13 @@ function Editor({
             value={summary}
             onChange={(e) => setSummary(e.target.value)}
             placeholder="e.g. VP, QA filled; added Labor Relations Manager opening"
-            className="mt-1 h-9 w-full rounded-lg border border-border px-3 text-sm outline-none focus:border-es-blue focus:ring-2 focus:ring-es-blue/20"
+            className={inputCls}
           />
         </label>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <span className="text-xs text-secondary-foreground">
             {dirty
-              ? `${changes.added} added · ${changes.changed} edited · ${changes.removed} removed`
+              ? `${changes.added} lines added · ${changes.changed} headlines edited · ${changes.removed} lines removed`
               : "No changes yet"}
           </span>
           <div className="ml-auto flex gap-2">
@@ -669,6 +624,7 @@ function HistoryView({
 
 export function BoardUpdatePanel({ className }: { className?: string }) {
   const [mode, setMode] = useState<"view" | "edit" | "history">("view");
+  const pack = useBoardPack();
   const q = useQuery({
     queryKey: KEY,
     queryFn: () => getBoardUpdate(),
@@ -676,7 +632,7 @@ export function BoardUpdatePanel({ className }: { className?: string }) {
   });
   const state = q.data;
   const latest = state?.latest ?? null;
-  const content = latest?.content ?? DEFAULT_BOARD_CONTENT;
+  const content = normalizeContent(latest?.content ?? DEFAULT_BOARD_CONTENT);
 
   const subtitle = !state
     ? "Loading…"
@@ -687,16 +643,30 @@ export function BoardUpdatePanel({ className }: { className?: string }) {
         : "Starting from the last board deck — edit and save to begin tracking changes";
 
   const actions =
-    state?.available && mode === "view" ? (
+    mode === "view" ? (
       <>
-        {state.history.length > 0 && (
+        {pack && (
+          <>
+            <Btn onClick={() => pack.run("pptx")} disabled={!!pack.busy}>
+              <Presentation className="size-3.5" />
+              {pack.busy === "pptx" ? "Building…" : "PPT"}
+            </Btn>
+            <Btn onClick={() => pack.run("pdf")} disabled={!!pack.busy}>
+              <FileDown className="size-3.5" />
+              {pack.busy === "pdf" ? "Building…" : "PDF"}
+            </Btn>
+          </>
+        )}
+        {state?.available && state.history.length > 0 && (
           <Btn onClick={() => setMode("history")}>
             <History className="size-3.5" /> History
           </Btn>
         )}
-        <Btn primary onClick={() => setMode("edit")}>
-          <Pencil className="size-3.5" /> Edit
-        </Btn>
+        {state?.available && (
+          <Btn primary onClick={() => setMode("edit")}>
+            <Pencil className="size-3.5" /> Edit
+          </Btn>
+        )}
       </>
     ) : mode === "history" ? (
       <Btn onClick={() => setMode("view")}>

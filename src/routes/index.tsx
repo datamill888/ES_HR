@@ -1,8 +1,18 @@
 import { useAuth, useUser } from "@incorta/auth/react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { AlertCircle, LogOut, Printer, RefreshCw } from "lucide-react";
-import { useMemo } from "react";
+import {
+  AlertCircle,
+  Check,
+  ChevronDown,
+  Download,
+  FileDown,
+  LogOut,
+  Presentation,
+  RefreshCw,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 
 import {
@@ -12,14 +22,25 @@ import {
   HiringView,
   WorkforceView,
 } from "@/components/hr/views";
+import {
+  BoardPackContext,
+  type BoardPackApi,
+  type PackKind,
+} from "@/components/hr/export/context";
 import { cx } from "@/components/hr/ui";
+import { normalizeContent } from "@/lib/hr/board-update";
+import { getBoardUpdate } from "@/lib/hr/board-update.functions";
 import { getHrData } from "@/lib/hr/hr.functions";
 import { availableYears, buildModel, type Scope } from "@/lib/hr/model";
 import {
+  CLASS_GROUPS,
+  DIVISIONS,
   SEGMENT_COLOR,
   SEGMENT_SHORT,
   SEGMENTS,
   formatDate,
+  type ClassGroup,
+  type Division,
   type Segment,
 } from "@/lib/hr/shared";
 
@@ -39,6 +60,8 @@ const searchSchema = z.object({
     .catch(undefined),
   seg: z.array(z.enum(SEGMENTS)).optional().catch(undefined),
   scope: z.enum(["core", "all"]).optional().catch(undefined),
+  div: z.array(z.enum(DIVISIONS)).optional().catch(undefined),
+  cls: z.array(z.enum(CLASS_GROUPS)).optional().catch(undefined),
   year: z.number().int().min(2000).max(2100).optional().catch(undefined),
 });
 
@@ -80,14 +103,185 @@ function UserMenu() {
   );
 }
 
+function useOutsideClose(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) close();
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open, close]);
+  return ref;
+}
+
+function BoardPackMenu({ pack }: { pack: BoardPackApi | null }) {
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const ref = useOutsideClose(open, close);
+  const item = (
+    kind: PackKind,
+    icon: React.ReactNode,
+    label: string,
+    sub: string,
+  ) => (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={!pack || !!pack.busy}
+      onClick={() => {
+        pack?.run(kind);
+        setOpen(false);
+      }}
+      className="flex w-full items-start gap-3 rounded-lg px-3 py-2 text-left hover:bg-secondary disabled:opacity-50"
+    >
+      <span className="mt-0.5 text-es-blue">{icon}</span>
+      <span>
+        <span className="block text-sm font-medium text-es-ink">{label}</span>
+        <span className="block text-xs text-secondary-foreground">{sub}</span>
+      </span>
+    </button>
+  );
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        disabled={!pack}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-es-blue px-3 text-sm font-medium text-white hover:bg-es-blue-dark disabled:opacity-60"
+        title="Download the board pack as PowerPoint or PDF"
+      >
+        <Download className={cx("size-4", pack?.busy && "animate-bounce")} />
+        <span className="hidden md:inline">
+          {pack?.busy ? "Building board pack…" : "Board pack"}
+        </span>
+        <ChevronDown className="size-3.5 opacity-80" />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 z-40 mt-2 w-72 rounded-xl border border-border bg-white p-1.5 shadow-lg"
+        >
+          {item(
+            "pptx",
+            <Presentation className="size-4" />,
+            "PowerPoint deck (.pptx)",
+            "8 editable slides with native charts",
+          )}
+          {item(
+            "pdf",
+            <FileDown className="size-4" />,
+            "PDF deck",
+            "Same 8 slides, 16:9, ready to send",
+          )}
+          <div className="border-t border-separator px-3 pb-1 pt-2 text-[11px] text-secondary-foreground">
+            Uses the filters shown and the latest saved Board Update.
+          </div>
+        </div>
+      )}
+      {pack?.error && (
+        <div className="absolute right-0 z-40 mt-2 w-72 rounded-lg bg-[#fdecec] px-3 py-2 text-xs text-[#b4232c] shadow">
+          Couldn't build the board pack: {pack.error}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MultiSelect<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: readonly T[];
+  value: T[];
+  onChange: (v: T[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const ref = useOutsideClose(open, close);
+  const summary = !value.length
+    ? "All"
+    : value.length === 1
+      ? value[0]
+      : `${value.length} selected`;
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className={cx(
+          "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium",
+          value.length
+            ? "border-es-blue bg-es-blue/10 text-es-blue"
+            : "border-border bg-white text-es-ink",
+        )}
+      >
+        <span className="text-secondary-foreground">{label}:</span> {summary}
+        <ChevronDown className="size-3.5 opacity-70" />
+      </button>
+      {open && (
+        <div className="absolute right-0 z-40 mt-2 w-60 rounded-xl border border-border bg-white p-1.5 shadow-lg">
+          {options.map((o) => {
+            const on = value.includes(o);
+            return (
+              <button
+                key={o}
+                type="button"
+                onClick={() =>
+                  onChange(on ? value.filter((v) => v !== o) : [...value, o])
+                }
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-secondary"
+              >
+                <span
+                  className={cx(
+                    "inline-flex size-4 items-center justify-center rounded border",
+                    on
+                      ? "border-es-blue bg-es-blue text-white"
+                      : "border-border",
+                  )}
+                >
+                  {on && <Check className="size-3" />}
+                </span>
+                {o}
+              </button>
+            );
+          })}
+          {value.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onChange([])}
+              className="mt-1 w-full border-t border-separator px-2.5 pt-2 text-left text-xs font-medium text-es-blue"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Header({
   asOf,
   onRefresh,
   refreshing,
+  pack,
 }: {
   asOf: string | null;
   onRefresh: () => void;
   refreshing: boolean;
+  pack: BoardPackApi | null;
 }) {
   return (
     <header className="bg-white">
@@ -121,15 +315,7 @@ function Header({
             <RefreshCw className={cx("size-4", refreshing && "animate-spin")} />
             <span className="hidden md:inline">Refresh</span>
           </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-es-blue px-3 text-sm font-medium text-white hover:bg-es-blue-dark"
-            title="Print or save this view as a PDF for the board pack"
-          >
-            <Printer className="size-4" />
-            <span className="hidden md:inline">Board PDF</span>
-          </button>
+          <BoardPackMenu pack={pack} />
           <UserMenu />
         </div>
       </div>
@@ -169,15 +355,81 @@ function CommandCenter() {
   const tab: TabId = search.tab ?? "summary";
   const segments = useMemo(() => (search.seg ?? []) as Segment[], [search.seg]);
   const scope: Scope = search.scope ?? "all";
+  const divisions = useMemo(
+    () => (search.div ?? []) as Division[],
+    [search.div],
+  );
+  const classes = useMemo(
+    () => (search.cls ?? []) as ClassGroup[],
+    [search.cls],
+  );
   const year =
     search.year && years.includes(search.year)
       ? search.year
       : (years[0] ?? new Date().getUTCFullYear());
 
   const model = useMemo(
-    () => (data ? buildModel(data, { segments, scope, year }) : null),
-    [data, segments, scope, year],
+    () =>
+      data
+        ? buildModel(data, { segments, scope, year, divisions, classes })
+        : null,
+    [data, segments, scope, year, divisions, classes],
   );
+  const viewLabel = [
+    divisions.length ? `Division: ${divisions.join(", ")}` : "",
+    classes.length ? `Class: ${classes.join(", ")}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState<PackKind | null>(null);
+  const [packError, setPackError] = useState<string | null>(null);
+  const run = useCallback(
+    (kind: PackKind) => {
+      if (!model || !data || busy) return;
+      setBusy(kind);
+      setPackError(null);
+      void (async () => {
+        try {
+          const notes = await qc
+            .fetchQuery({
+              queryKey: ["board-update"],
+              queryFn: () => getBoardUpdate(),
+              staleTime: 30_000,
+            })
+            .catch(() => null);
+          const { buildBoardPack } = await import("@/components/hr/export/run");
+          await buildBoardPack(kind, {
+            model,
+            scope,
+            segmentsFiltered: segments.length > 0,
+            viewLabel,
+            history: data.hireHistory,
+            notes: notes?.latest
+              ? normalizeContent(notes.latest.content)
+              : null,
+            notesPeriod: notes?.latest?.period ?? "",
+            notesUpdated: notes?.latest?.createdAt ?? null,
+          });
+        } catch (e) {
+          setPackError((e as Error)?.message || "Unknown error");
+          setTimeout(() => setPackError(null), 8000);
+        } finally {
+          setBusy(null);
+        }
+      })();
+    },
+    [model, data, busy, qc, scope, segments, viewLabel],
+  );
+  const pack: BoardPackApi | null = model
+    ? { run, busy, error: packError }
+    : null;
+  const filtersActive =
+    segments.length > 0 ||
+    divisions.length > 0 ||
+    classes.length > 0 ||
+    scope !== "all";
 
   const set = (patch: Partial<z.infer<typeof searchSchema>>) =>
     void navigate({
@@ -204,6 +456,7 @@ function CommandCenter() {
         asOf={data?.asOf ?? null}
         onRefresh={() => void query.refetch()}
         refreshing={query.isFetching}
+        pack={pack}
       />
 
       <div className="no-print sticky top-0 z-20 border-b border-border bg-white/95 backdrop-blur">
@@ -302,59 +555,91 @@ function CommandCenter() {
                 </option>
               ))}
             </select>
+            <MultiSelect
+              label="Division"
+              options={DIVISIONS}
+              value={divisions}
+              onChange={(v) => set({ div: v.length ? v : undefined })}
+            />
+            <MultiSelect
+              label="Class"
+              options={CLASS_GROUPS}
+              value={classes}
+              onChange={(v) => set({ cls: v.length ? v : undefined })}
+            />
+            {filtersActive && (
+              <button
+                type="button"
+                onClick={() =>
+                  set({
+                    seg: undefined,
+                    scope: undefined,
+                    div: undefined,
+                    cls: undefined,
+                  })
+                }
+                className="inline-flex h-8 items-center gap-1 rounded-full px-2 text-xs font-medium text-secondary-foreground hover:text-es-ink"
+                title="Clear all filters"
+              >
+                <X className="size-3.5" /> Reset
+              </button>
+            )}
           </div>
         </div>
       </div>
 
-      <main className="mx-auto max-w-[1600px] px-6 py-6">
-        {/* Printed pages carry the active filters so a board PDF is self-describing. */}
-        {model && (
-          <div className="mb-4 hidden text-xs text-secondary-foreground print:block">
-            {TABS.find((t) => t.id === tab)?.label} ·{" "}
-            {segments.length
-              ? segments.map((s) => SEGMENT_SHORT[s]).join(", ")
-              : "All segments"}{" "}
-            · {scope === "core" ? "Excl. craft & union" : "All employees"} ·{" "}
-            {year}
-          </div>
-        )}
-        {query.isError ? (
-          <div className="flex items-start gap-3 rounded-xl border border-[#ffccc7] bg-[#fff5f5] p-5 text-sm">
-            <AlertCircle className="mt-0.5 size-5 shrink-0 text-[#b4232c]" />
-            <div>
-              <div className="font-semibold text-es-ink">
-                HR data didn't load
-              </div>
-              <p className="mt-1 text-secondary-foreground">
-                {(query.error as Error)?.message ?? "Unknown error"}
-              </p>
-              <button
-                type="button"
-                onClick={() => void query.refetch()}
-                className="mt-3 rounded-lg bg-es-blue px-3 py-1.5 font-medium text-white"
-              >
-                Try again
-              </button>
+      <BoardPackContext.Provider value={pack}>
+        <main className="mx-auto max-w-[1600px] px-6 py-6">
+          {/* Printed pages carry the active filters so a board PDF is self-describing. */}
+          {model && (
+            <div className="mb-4 hidden text-xs text-secondary-foreground print:block">
+              {TABS.find((t) => t.id === tab)?.label} ·{" "}
+              {segments.length
+                ? segments.map((s) => SEGMENT_SHORT[s]).join(", ")
+                : "All segments"}{" "}
+              · {scope === "core" ? "Excl. craft & union" : "All employees"} ·{" "}
+              {year}
+              {viewLabel ? ` · ${viewLabel}` : ""}
             </div>
-          </div>
-        ) : !model || !data ? (
-          <Skeleton />
-        ) : tab === "workforce" ? (
-          <WorkforceView model={model} />
-        ) : tab === "hiring" ? (
-          <HiringView
-            model={model}
-            history={data.hireHistory}
-            allTerms={data.terms}
-          />
-        ) : tab === "attrition" ? (
-          <AttritionView model={model} />
-        ) : tab === "definitions" ? (
-          <DefinitionsView model={model} />
-        ) : (
-          <ExecutiveView model={model} history={data.hireHistory} />
-        )}
-      </main>
+          )}
+          {query.isError ? (
+            <div className="flex items-start gap-3 rounded-xl border border-[#ffccc7] bg-[#fff5f5] p-5 text-sm">
+              <AlertCircle className="mt-0.5 size-5 shrink-0 text-[#b4232c]" />
+              <div>
+                <div className="font-semibold text-es-ink">
+                  HR data didn't load
+                </div>
+                <p className="mt-1 text-secondary-foreground">
+                  {(query.error as Error)?.message ?? "Unknown error"}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void query.refetch()}
+                  className="mt-3 rounded-lg bg-es-blue px-3 py-1.5 font-medium text-white"
+                >
+                  Try again
+                </button>
+              </div>
+            </div>
+          ) : !model || !data ? (
+            <Skeleton />
+          ) : tab === "workforce" ? (
+            <WorkforceView model={model} />
+          ) : tab === "hiring" ? (
+            <HiringView
+              model={model}
+              history={data.hireHistory}
+              allTerms={data.terms}
+            />
+          ) : tab === "attrition" ? (
+            <AttritionView model={model} />
+          ) : tab === "definitions" ? (
+            <DefinitionsView model={model} />
+          ) : (
+            <ExecutiveView model={model} history={data.hireHistory} />
+          )}
+        </main>
+      </BoardPackContext.Provider>
 
       <footer className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2 px-6 pb-8 text-[11px] uppercase tracking-[0.12em] text-secondary-foreground">
         <span>Proprietary and confidential</span>

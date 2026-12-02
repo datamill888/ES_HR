@@ -67,6 +67,56 @@ export function segmentOf(bu: string | null | undefined): Segment {
   return BU_TO_SEGMENT[(bu ?? "").trim().toUpperCase()] ?? "Other";
 }
 
+// ---------------------------------------------------------------- views
+
+/** New HR division (Headcount.NewHRDivision, NewHireCombined.NewDivsion, Termination.NewDivision). */
+export const DIVISIONS = ["PSS", "RMS", "Corporate", "Unassigned"] as const;
+export type Division = (typeof DIVISIONS)[number];
+export function divisionOf(v: string | null | undefined): Division {
+  const k = (v ?? "").trim().toUpperCase();
+  if (k === "PSS") return "PSS";
+  if (k === "RMS") return "RMS";
+  if (k === "CORPORATE" || k === "CORP") return "Corporate";
+  return "Unassigned";
+}
+
+/**
+ * Employee class groups. Headcount carries labels ("C1-Craft-Union",
+ * "Employee - US"); hires and exits carry codes ("C1", "FR"); both map here.
+ */
+export const CLASS_GROUPS = [
+  "Craft - union",
+  "Craft - non-union",
+  "Craft - temp",
+  "Staff - non-union",
+  "Staff - union",
+  "Staff - temp",
+  "Employee",
+  "Driver",
+  "Unassigned",
+] as const;
+export type ClassGroup = (typeof CLASS_GROUPS)[number];
+const CLASS_CODE_GROUP: Record<string, ClassGroup> = {
+  C1: "Craft - union",
+  UN: "Craft - union",
+  C2: "Craft - non-union",
+  C4: "Craft - non-union",
+  C3: "Craft - temp",
+  S1: "Staff - non-union",
+  S1A: "Staff - non-union",
+  S2: "Staff - union",
+  S3: "Staff - temp",
+  D: "Driver",
+};
+export function classGroupOf(v: string | null | undefined): ClassGroup {
+  const raw = (v ?? "").trim().toUpperCase();
+  if (!raw || raw === "NULL") return "Unassigned";
+  if (raw.startsWith("DRIVER")) return "Driver";
+  if (raw.startsWith("EMPLOYEE")) return "Employee";
+  const code = raw.split(/[-\s]/)[0];
+  return CLASS_CODE_GROUP[code] ?? "Employee";
+}
+
 export const CATEGORIES = [
   "Voluntary",
   "Involuntary",
@@ -111,6 +161,8 @@ export interface EmployeeRow {
   employmentType: string;
   businessUnit: string;
   segment: Segment;
+  division: Division;
+  classGroup: ClassGroup;
   /** false for craft and union positions (excluded from "Core workforce"). */
   core: boolean;
   hireDate: string; // YYYY-MM-DD or ""
@@ -126,6 +178,8 @@ export interface HireRow {
   employeeClass: string;
   businessUnit: string;
   segment: Segment;
+  division: Division;
+  classGroup: ClassGroup;
   core: boolean;
   hireDate: string;
 }
@@ -138,6 +192,8 @@ export interface TermRow {
   employeeClass: string;
   businessUnit: string;
   segment: Segment;
+  division: Division;
+  classGroup: ClassGroup;
   core: boolean;
   hireDate: string;
   terminationDate: string;
@@ -148,6 +204,8 @@ export interface TermRow {
 export interface SnapshotPoint {
   date: string;
   segment: Segment;
+  division: Division;
+  classGroup: ClassGroup;
   core: boolean;
   hc: number;
 }

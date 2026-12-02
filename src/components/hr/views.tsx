@@ -231,6 +231,13 @@ export function ExecutiveView({
         />
       </div>
 
+      <Panel
+        title="Data highlights"
+        subtitle={`Auto-generated from live Catalog_HR data · ${p}`}
+      >
+        <Narrative model={model} />
+      </Panel>
+
       {/* Mirrors the board slide: editable notes beside the turnover chart. */}
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         <BoardUpdatePanel />
@@ -241,13 +248,6 @@ export function ExecutiveView({
           <TurnoverTrend model={model} />
         </Panel>
       </div>
-
-      <Panel
-        title="Data highlights"
-        subtitle={`Auto-generated from live Catalog_HR data · ${p}`}
-      >
-        <Narrative model={model} />
-      </Panel>
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
         <Panel
@@ -312,6 +312,8 @@ const rosterColumns: Column<EmployeeRow & { tenure: number | null }>[] = [
     value: (r) => SEGMENT_SHORT[r.segment],
     render: (r) => <SegmentDot segment={r.segment} />,
   },
+  { key: "division", label: "Division", value: (r) => r.division },
+  { key: "classGroup", label: "Class", value: (r) => r.classGroup },
   {
     key: "department",
     label: "Department",
@@ -404,6 +406,28 @@ export function WorkforceView({ model }: { model: Model }) {
       </div>
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel
+          title="Headcount by new HR division"
+          subtitle="Headcount.NewHRDivision · use the Division filter to focus"
+        >
+          <BarList
+            items={model.breakdown.division}
+            color="#0078AE"
+            total={k.headcount}
+          />
+        </Panel>
+        <Panel
+          title="Headcount by employee class"
+          subtitle="Grouped classes · use the Class filter to focus"
+        >
+          <BarList
+            items={model.breakdown.classGroup}
+            color="#7030A0"
+            total={k.headcount}
+          />
+        </Panel>
+      </div>
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Panel
           title="Tenure profile"
           subtitle="Years since most recent hire date"
         >
@@ -486,6 +510,7 @@ const hireColumns: Column<HireRow & { status: string }>[] = [
     value: (r) => SEGMENT_SHORT[r.segment],
     render: (r) => <SegmentDot segment={r.segment} />,
   },
+  { key: "division", label: "Division", value: (r) => r.division },
   {
     key: "department",
     label: "Department",
@@ -643,6 +668,7 @@ const termColumns: Column<TermRow & { tenure: number | null }>[] = [
     value: (r) => SEGMENT_SHORT[r.segment],
     render: (r) => <SegmentDot segment={r.segment} />,
   },
+  { key: "division", label: "Division", value: (r) => r.division },
   {
     key: "department",
     label: "Department",
