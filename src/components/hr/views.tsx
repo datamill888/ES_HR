@@ -33,6 +33,7 @@ import {
 } from "./charts";
 import { fmt1, fmtDelta, fmtInt, fmtPct, fmtShare } from "./format";
 import { DataTable, SegmentScorecard, type Column } from "./tables";
+import { BoardUpdatePanel } from "./board-update";
 import { BarList, Kpi, Panel, SegmentDot } from "./ui";
 
 const periodLabel = (m: Model) =>
@@ -230,8 +231,19 @@ export function ExecutiveView({
         />
       </div>
 
+      {/* Mirrors the board slide: editable notes beside the turnover chart. */}
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+        <BoardUpdatePanel />
+        <Panel
+          title="Voluntary turnover %"
+          subtitle="Board-reported history with live annualized rate from Catalog_HR"
+        >
+          <TurnoverTrend model={model} />
+        </Panel>
+      </div>
+
       <Panel
-        title="Executive summary"
+        title="Data highlights"
         subtitle={`Auto-generated from live Catalog_HR data · ${p}`}
       >
         <Narrative model={model} />
@@ -258,35 +270,27 @@ export function ExecutiveView({
         </Panel>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-2">
-        <Panel
-          title="Voluntary turnover %"
-          subtitle="Board-reported history with live annualized rate from Catalog_HR"
-        >
-          <TurnoverTrend model={model} />
-        </Panel>
+      <div className="print-break grid gap-5 lg:grid-cols-2">
         <Panel
           title={`Monthly hires vs. exits — ${p}`}
           subtitle="Hires above the line, exits below, net change as the line"
         >
           <MonthlyFlow model={model} />
         </Panel>
-      </div>
-
-      <div className="print-break grid gap-5 lg:grid-cols-2">
         <Panel
           title="Headcount trend by segment"
           subtitle="Month-end snapshots from Catalog_HR.Headcount"
         >
           <HeadcountTrend model={model} />
         </Panel>
-        <Panel
-          title="New hires by year"
-          subtitle="Catalog_HR.NewHireTrending · excludes craft and union hires"
-        >
-          <HireHistory history={history} segments={model.segments} />
-        </Panel>
       </div>
+
+      <Panel
+        title="New hires by year"
+        subtitle="Catalog_HR.NewHireTrending · excludes craft and union hires"
+      >
+        <HireHistory history={history} segments={model.segments} />
+      </Panel>
     </div>
   );
 }
@@ -774,11 +778,11 @@ export function DefinitionsView({ model }: { model: Model }) {
   const defs: [string, ReactNode][] = [
     [
       "Headcount",
-      "Distinct employees in Catalog_HR.Headcount at the snapshot date. Records without a business unit (system accounts) and employees terminated on or before the snapshot (unless rehired) are excluded.",
+      "Distinct employees in Catalog_HR.Headcount at the snapshot date, the same definition as the original Headcount app. Each person counts once, even with several assignments. Excluded: records without a business unit (system accounts), employees terminated on or before the snapshot (unless rehired), and job titles containing “Union” (Non-Union titles stay).",
     ],
     [
-      "Core workforce",
-      "Excludes craft and union positions — Employee Class containing “Craft” or “-Union”, union job titles, and hire/exit class codes C1–C4, UN and S2 — matching the board deck (“craft positions not shown”). Switch to “All employees” to include them.",
+      "Excl. craft & union",
+      "Optional view (toggle in the filter bar) that also removes craft and union classes — Employee Class containing “Craft” or “-Union”, and hire/exit class codes C1–C4, UN and S2 — matching the board deck’s “craft positions not shown”. The default “All employees” view includes them.",
     ],
     [
       "Opening headcount",

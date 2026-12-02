@@ -1,24 +1,27 @@
 /**
- * The app-owned PostgreSQL schema. Define tables with drizzle-orm/pg-core,
- * then run `appdb push` immediately. appdb updates the development database
- * and the generated db/snapshot.json used to plan production changes.
- *
- * Store only data created by this app. Incorta data remains live and
- * per-user, so never copy or cache Incorta query results here.
- *
- * Example:
- *
- *   import { sql } from "drizzle-orm";
- *   import { integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
- *
- *   export const notes = pgTable("notes", {
- *     id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
- *     authorSub: text("author_sub").notNull(),
- *     body: text("body").notNull(),
- *     createdAt: timestamp("created_at", { withTimezone: true })
- *       .notNull()
- *       .default(sql`now()`),
- *   });
+ * The app-owned PostgreSQL schema (Drizzle). Only data created by this app
+ * lives here — never copies of Incorta query results.
  */
+import { sql } from "drizzle-orm";
+import { integer, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 
-export {};
+/**
+ * Board Update notes (the "Workforce / Staffing" box of the HR board slide).
+ * Append-only: every save inserts a new revision holding the full content,
+ * so the latest row is the current version and older rows are the history.
+ * Restoring an old version also inserts a new row — nothing is overwritten.
+ */
+export const boardUpdateRevisions = pgTable("board_update_revisions", {
+  id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .default(sql`now()`),
+  authorSub: text("author_sub").notNull(),
+  authorName: text("author_name").notNull(),
+  /** Reporting period the notes are for, e.g. "Q4 2026 Board". */
+  period: text("period").notNull().default(""),
+  /** Optional note describing the change. */
+  summary: text("summary").notNull().default(""),
+  /** BoardUpdateContent (see src/lib/hr/board-update.ts). */
+  content: jsonb("content").notNull(),
+});

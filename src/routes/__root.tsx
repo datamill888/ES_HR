@@ -82,7 +82,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         { name: "viewport", content: "width=device-width, initial-scale=1" },
         { title: "HR Command Center · EnergySolutions" },
         { name: "description", content: "EnergySolutions HR Command Center." },
-        { property: "og:title", content: "HR Command Center · EnergySolutions" },
+        {
+          property: "og:title",
+          content: "HR Command Center · EnergySolutions",
+        },
         {
           property: "og:description",
           content: "EnergySolutions HR Command Center.",

@@ -10,10 +10,80 @@
   "roles": {},
   "schemas": {},
   "sequences": {},
-  "tables": {},
+  "tables": {
+    "public.board_update_revisions": {
+      "checkConstraints": {},
+      "columns": {
+        "author_name": {
+          "name": "author_name",
+          "notNull": true,
+          "primaryKey": false,
+          "type": "text"
+        },
+        "author_sub": {
+          "name": "author_sub",
+          "notNull": true,
+          "primaryKey": false,
+          "type": "text"
+        },
+        "content": {
+          "name": "content",
+          "notNull": true,
+          "primaryKey": false,
+          "type": "jsonb"
+        },
+        "created_at": {
+          "default": "now()",
+          "name": "created_at",
+          "notNull": true,
+          "primaryKey": false,
+          "type": "timestamp with time zone"
+        },
+        "id": {
+          "identity": {
+            "cache": "1",
+            "cycle": false,
+            "increment": "1",
+            "maxValue": "2147483647",
+            "minValue": "1",
+            "name": "board_update_revisions_id_seq",
+            "schema": "public",
+            "startWith": "1",
+            "type": "always"
+          },
+          "name": "id",
+          "notNull": true,
+          "primaryKey": true,
+          "type": "integer"
+        },
+        "period": {
+          "default": "''",
+          "name": "period",
+          "notNull": true,
+          "primaryKey": false,
+          "type": "text"
+        },
+        "summary": {
+          "default": "''",
+          "name": "summary",
+          "notNull": true,
+          "primaryKey": false,
+          "type": "text"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "foreignKeys": {},
+      "indexes": {},
+      "isRLSEnabled": false,
+      "name": "board_update_revisions",
+      "policies": {},
+      "schema": "",
+      "uniqueConstraints": {}
+    }
+  },
   "version": "7",
   "views": {},
-  "id": "35555aa09bfc69b343d8d413cced5f19ebcfe0dee6a0641343b911c497caad35",
-  "prevId": "00000000-0000-0000-0000-000000000000",
-  "schemaHash": "06e81615a04a87eeafd9bff900e7ad50fa4998213a9432eb5b1da7dc1606991a"
+  "id": "e9ef18a7404229683e7e58183530602417ff1ccf13711aca72c3db40812cc45e",
+  "prevId": "35555aa09bfc69b343d8d413cced5f19ebcfe0dee6a0641343b911c497caad35",
+  "schemaHash": "56d7b1535bd1ccea857219c81578eb058ba4094d41438ecf5a8685842caf4c6d"
 }

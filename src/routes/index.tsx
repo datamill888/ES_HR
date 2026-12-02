@@ -168,7 +168,7 @@ function CommandCenter() {
   const years = useMemo(() => (data ? availableYears(data) : []), [data]);
   const tab: TabId = search.tab ?? "summary";
   const segments = useMemo(() => (search.seg ?? []) as Segment[], [search.seg]);
-  const scope: Scope = search.scope ?? "core";
+  const scope: Scope = search.scope ?? "all";
   const year =
     search.year && years.includes(search.year)
       ? search.year
@@ -262,11 +262,11 @@ function CommandCenter() {
               role="group"
               aria-label="Workforce scope"
             >
-              {(["core", "all"] as const).map((v) => (
+              {(["all", "core"] as const).map((v) => (
                 <button
                   key={v}
                   type="button"
-                  onClick={() => set({ scope: v === "core" ? undefined : v })}
+                  onClick={() => set({ scope: v === "all" ? undefined : v })}
                   className={cx(
                     "rounded-full px-3",
                     scope === v
@@ -275,11 +275,11 @@ function CommandCenter() {
                   )}
                   title={
                     v === "core"
-                      ? "Excludes craft and union positions (board view)"
-                      : "Includes craft and union positions"
+                      ? "Excludes craft and union positions (as in the board deck)"
+                      : "All employees, as in the Headcount app"
                   }
                 >
-                  {v === "core" ? "Core workforce" : "All incl. craft"}
+                  {v === "core" ? "Excl. craft & union" : "All employees"}
                 </button>
               ))}
             </div>
@@ -314,11 +314,8 @@ function CommandCenter() {
             {segments.length
               ? segments.map((s) => SEGMENT_SHORT[s]).join(", ")
               : "All segments"}{" "}
-            ·{" "}
-            {scope === "core"
-              ? "Core workforce (excl. craft & union)"
-              : "All employees incl. craft"}{" "}
-            · {year}
+            · {scope === "core" ? "Excl. craft & union" : "All employees"} ·{" "}
+            {year}
           </div>
         )}
         {query.isError ? (

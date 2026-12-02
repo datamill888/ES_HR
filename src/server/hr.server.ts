@@ -20,25 +20,30 @@ const HIRES = '"Catalog_HR"."NewHireCombined"';
 const TERMS = '"Catalog_HR"."Termination"';
 const HIRE_TRENDING = '"Catalog_HR"."NewHireTrending"';
 
-// Headcount business rules (carried over from the Headcount app):
+// Headcount business rules (the original Headcount app's definition):
 // - rows without a business unit are not employees (system/admin accounts);
-// - anyone terminated on or before the snapshot is excluded unless rehired.
+// - anyone terminated on or before the snapshot is excluded unless rehired;
+// - anyone whose job title says Union is excluded (Non-Union titles stay).
+const HC_TITLE = `UPPER(COALESCE("Jobcode", ''))`;
 const HC_SCOPE = `TRIM(COALESCE("businessUnit", '')) <> ''
   AND NOT (
     "terminationDate" IS NOT NULL
     AND "terminationDate" <= "Snp_Date"
     AND ("Hiredate" IS NULL OR "terminationDate" >= "Hiredate")
+  )
+  AND NOT (
+    ${HC_TITLE} LIKE '%UNION%'
+    AND ${HC_TITLE} NOT LIKE '%NON-UNION%'
+    AND ${HC_TITLE} NOT LIKE '%NONUNION%'
+    AND ${HC_TITLE} NOT LIKE '%NON UNION%'
   )`;
 
-// Craft and union positions. The board view ("Core workforce") excludes them,
-// matching the deck's "craft positions not shown / not including union hires".
+// Craft and union classes, excluded only by the optional "Excl. craft &
+// union" view (the board deck's "craft positions not shown").
 const HC_CLASS = `UPPER(COALESCE("Employee_Class", ''))`;
-const HC_TITLE = `UPPER(COALESCE("Jobcode", ''))`;
 const HC_CRAFT = `(
   ${HC_CLASS} LIKE '%CRAFT%'
   OR (${HC_CLASS} LIKE '%UNION%' AND ${HC_CLASS} NOT LIKE '%NONUNION%' AND ${HC_CLASS} NOT LIKE '%NON-UNION%')
-  OR (${HC_TITLE} LIKE '%UNION%' AND ${HC_TITLE} NOT LIKE '%NON-UNION%'
-      AND ${HC_TITLE} NOT LIKE '%NONUNION%' AND ${HC_TITLE} NOT LIKE '%NON UNION%')
 )`;
 
 /** Hire/termination class codes for craft (C1–C4) and union (UN, S2) positions. */
@@ -64,12 +69,18 @@ async function loadSnapshots(
     hc: number;
   }>(
     request,
-    `SELECT CAST("Snp_Date" AS VARCHAR) AS d,
-            "businessUnit" AS bu,
-            CASE WHEN ${HC_CRAFT} THEN 1 ELSE 0 END AS craft,
-            COUNT(DISTINCT "Employee_Id")::float8 AS hc
-     FROM ${HEADCOUNT}
-     WHERE "Snp_Date" IS NOT NULL AND ${HC_SCOPE}
+    // Each person counts once per snapshot, even with several assignments
+    // in different business units.
+    `SELECT d, bu, craft, COUNT(*)::float8 AS hc
+     FROM (
+       SELECT CAST("Snp_Date" AS VARCHAR) AS d,
+              "Employee_Id" AS id,
+              MIN("businessUnit") AS bu,
+              MAX(CASE WHEN ${HC_CRAFT} THEN 1 ELSE 0 END) AS craft
+       FROM ${HEADCOUNT}
+       WHERE "Snp_Date" IS NOT NULL AND ${HC_SCOPE}
+       GROUP BY 1, 2
+     ) e
      GROUP BY 1, 2, 3`,
   );
   const merged = new Map<string, SnapshotPoint>();
