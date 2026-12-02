@@ -1,0 +1,313 @@
+// Client-safe definitions shared by the server loader and the dashboard UI.
+// Every figure in the HR Command Center reads Catalog_HR only:
+//   Catalog_HR.Headcount        – daily/periodic employee snapshots
+//   Catalog_HR.NewHireCombined  – hire records
+//   Catalog_HR.Termination      – termination records
+//   Catalog_HR.NewHireTrending  – historical hires by year and group
+
+/** Board reporting segments, in the order and colors used in board decks. */
+export const SEGMENTS = ["WM", "D&D", "FSI", "ESNS", "Corporate"] as const;
+export type Segment = (typeof SEGMENTS)[number] | "Other";
+
+export const SEGMENT_LABEL: Record<Segment, string> = {
+  WM: "Waste Management",
+  "D&D": "Decommissioning (D&D)",
+  FSI: "Federal Services / Intl",
+  ESNS: "ESNS",
+  Corporate: "Corporate",
+  Other: "Unassigned",
+};
+
+export const SEGMENT_SHORT: Record<Segment, string> = {
+  WM: "WM",
+  "D&D": "D&D",
+  FSI: "Fed Svcs / Intl",
+  ESNS: "ESNS",
+  Corporate: "Corporate",
+  Other: "Unassigned",
+};
+
+/** Matches the board deck's colors so the charts read the same way. */
+export const SEGMENT_COLOR: Record<Segment, string> = {
+  WM: "#4472C4",
+  "D&D": "#203864",
+  FSI: "#ED7D31",
+  ESNS: "#7030A0",
+  Corporate: "#70AD47",
+  Other: "#A5ADB4",
+};
+
+/**
+ * Business units roll up to board segments. The three views spell business
+ * units differently (e.g. "WASTE MGMT" vs "Waste Management", numeric ESNS
+ * units vs "ESNS"), so all spellings are mapped here, in one place.
+ */
+export const BU_TO_SEGMENT: Record<string, Segment> = {
+  "WASTE MGMT": "WM",
+  "WASTE MANAGEMENT": "WM",
+  CANADA: "WM",
+  "D&D": "D&D",
+  DECOMMISSIONING: "D&D",
+  "FEDERAL SVS": "FSI",
+  FEDERAL: "FSI",
+  INTL: "FSI",
+  "NUCLEAR SVS": "FSI",
+  "NUCLEAR SERVICES": "FSI",
+  ESNS: "ESNS",
+  "20000": "ESNS",
+  "21000": "ESNS",
+  "23000": "ESNS",
+  "24000": "ESNS",
+  "27000": "ESNS",
+  "28000": "ESNS",
+  CORPORATE: "Corporate",
+};
+
+export function segmentOf(bu: string | null | undefined): Segment {
+  return BU_TO_SEGMENT[(bu ?? "").trim().toUpperCase()] ?? "Other";
+}
+
+export const CATEGORIES = [
+  "Voluntary",
+  "Involuntary",
+  "Retirement",
+  "Other",
+] as const;
+export type Category = (typeof CATEGORIES)[number];
+
+export const CATEGORY_COLOR: Record<Category, string> = {
+  Voluntary: "#0078AE",
+  Involuntary: "#203864",
+  Retirement: "#54B948",
+  Other: "#A5ADB4",
+};
+
+export const TENURE_BANDS = [
+  "< 1 yr",
+  "1–2 yrs",
+  "3–5 yrs",
+  "6–10 yrs",
+  "11–20 yrs",
+  "20+ yrs",
+] as const;
+export const AGE_BANDS = [
+  "< 30",
+  "30–39",
+  "40–49",
+  "50–54",
+  "55–59",
+  "60–64",
+  "65+",
+] as const;
+
+export interface EmployeeRow {
+  id: string;
+  name: string;
+  title: string;
+  department: string;
+  location: string;
+  country: string;
+  employeeClass: string;
+  employmentType: string;
+  businessUnit: string;
+  segment: Segment;
+  /** false for craft and union positions (excluded from "Core workforce"). */
+  core: boolean;
+  hireDate: string; // YYYY-MM-DD or ""
+  age: number | null;
+}
+
+export interface HireRow {
+  id: string;
+  name: string;
+  title: string;
+  department: string;
+  location: string;
+  employeeClass: string;
+  businessUnit: string;
+  segment: Segment;
+  core: boolean;
+  hireDate: string;
+}
+
+export interface TermRow {
+  id: string;
+  name: string;
+  title: string;
+  department: string;
+  employeeClass: string;
+  businessUnit: string;
+  segment: Segment;
+  core: boolean;
+  hireDate: string;
+  terminationDate: string;
+  reason: string;
+  category: Category;
+}
+
+export interface SnapshotPoint {
+  date: string;
+  segment: Segment;
+  core: boolean;
+  hc: number;
+}
+
+export interface HireHistoryRow {
+  group: string;
+  years: Record<string, number>;
+}
+
+export interface HrPayload {
+  asOf: string | null;
+  snapshots: SnapshotPoint[];
+  roster: EmployeeRow[];
+  hires: HireRow[];
+  terms: TermRow[];
+  hireHistory: HireHistoryRow[];
+  loadedAt: string;
+}
+
+/**
+ * Voluntary turnover % as previously reported to the board (HR Update deck).
+ * Termination detail in Catalog_HR starts in 2025, so years before that are
+ * not computable from the catalog; they are shown as a labelled reference
+ * series alongside the live figures.
+ */
+export const BOARD_REPORTED_VOL_TURNOVER: Record<string, number> = {
+  "2019": 8.95,
+  "2020": 8.27,
+  "2021": 10.45,
+  "2022": 11.86,
+  "2023": 10.13,
+  "2024": 8.51,
+  "2025": 7.15,
+};
+
+/** Board guidance: voluntary turnover trending under 10%. */
+export const VOL_TURNOVER_THRESHOLD = 10;
+
+/** NewHireTrending's "Group" column → board segment. */
+export const HISTORY_GROUP_SEGMENT: Record<string, Segment> = {
+  WM: "WM",
+  Corp: "Corporate",
+  "D&D": "D&D",
+  ESFS: "FSI",
+  ESNS: "ESNS",
+};
+
+// ---------------------------------------------------------------- helpers
+
+/** "Bear Creek (167)" → "Bear Creek"; "Project Manager 3 (69567)" → "Project Manager 3". */
+export function clean(value: string | null | undefined): string {
+  const v = (value ?? "").trim();
+  if (!v || v.toUpperCase() === "N/A") return "";
+  return (
+    v
+      .replace(/\s*\([^()]*\)\s*$/, "")
+      .replace(/\s+,/g, ",")
+      .trim() || v
+  );
+}
+
+const KEEP_UPPER =
+  /^(D&D|G&A|LP&D|ES|ESNS|ESW|ESWO|TMI-2|TN|SC|NC|WM|WMG|LLRW|OH|QA|IT|HR|US|LWP|CA)$/;
+
+/**
+ * Departments arrive as "21700 - REACTOR D&D OVERHEAD", "21700 - Reactor D&D
+ * Overhead" or "Reactor D&D Overhead (21700 - …)". Strip the cost-center code
+ * and normalize all-caps spellings so one department counts once.
+ */
+export function cleanDepartment(value: string | null | undefined): string {
+  let v = clean(value)
+    .replace(/^\d{3,}\s*-\s*/, "")
+    .trim();
+  if (v && v === v.toUpperCase() && /[A-Z]{3,}/.test(v)) {
+    v = v
+      .toLowerCase()
+      .split(/(\s+|-)/)
+      .map((w) => {
+        const up = w.toUpperCase();
+        if (KEEP_UPPER.test(up)) return up;
+        return w.charAt(0).toUpperCase() + w.slice(1);
+      })
+      .join("");
+  }
+  return v;
+}
+
+const VOLUNTARY_PHRASES = new Set(["RESIGN - WITH NOTICE", "OTHER EMPLOYMENT"]);
+const INVOLUNTARY_PHRASES = new Set([
+  "REDUCTION OF FORCE",
+  "VIOLATE OF CO POLICY/NO REHIRE",
+]);
+
+/** Voluntary / Involuntary / Retirement / Other, derived from the reason code. */
+export function categorize(reason: string): Category {
+  const r = reason.trim().toUpperCase();
+  if (!r) return "Other";
+  if (r.includes("DECEASED")) return "Other";
+  if (r === "R" || r.includes("RETIRE")) return "Retirement";
+  if (r.startsWith("INVOL") || INVOLUNTARY_PHRASES.has(r)) return "Involuntary";
+  if (r.startsWith("VOL") || VOLUNTARY_PHRASES.has(r)) return "Voluntary";
+  if (/^[A-Z]{2,8}$/.test(r)) {
+    if (r.startsWith("V")) return "Voluntary";
+    if (r.startsWith("I")) return "Involuntary";
+  }
+  return "Other";
+}
+
+/** Data-correction rows in the termination feed that are not real exits. */
+export function isDataCorrection(reason: string): boolean {
+  const r = reason.trim().toUpperCase();
+  return r.includes("WRONG INACTIVE DATE") || r === "DATA CHANGE";
+}
+
+export function yearsBetween(from: string, to: string): number | null {
+  if (!from || !to || from < "1950" || from > to) return null;
+  return (Date.parse(to) - Date.parse(from)) / (365.25 * 86_400_000);
+}
+
+export function tenureBand(years: number | null): string | null {
+  if (years == null) return null;
+  if (years < 1) return TENURE_BANDS[0];
+  if (years < 3) return TENURE_BANDS[1];
+  if (years < 6) return TENURE_BANDS[2];
+  if (years < 11) return TENURE_BANDS[3];
+  if (years < 21) return TENURE_BANDS[4];
+  return TENURE_BANDS[5];
+}
+
+export function ageBand(age: number | null): string | null {
+  if (age == null || age < 14 || age > 100) return null;
+  if (age < 30) return AGE_BANDS[0];
+  if (age < 40) return AGE_BANDS[1];
+  if (age < 50) return AGE_BANDS[2];
+  if (age < 55) return AGE_BANDS[3];
+  if (age < 60) return AGE_BANDS[4];
+  if (age < 65) return AGE_BANDS[5];
+  return AGE_BANDS[6];
+}
+
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+export const monthLabel = (ym: string) =>
+  `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(2, 4)}`;
+export const monthName = (m: number) => MONTHS[m];
+
+export function formatDate(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${MONTHS[m - 1]} ${d}, ${y}`;
+}

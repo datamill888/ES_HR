@@ -1,2 +1,3 @@
-# env (name or Incorta URL)  appId  [subfolder]
-energysolutions-prod 99vlbougbv9u6693
+# env (Incorta URL or name)                                   appId             [path]
+prod = https://energysolutions-prod.cloud4.incorta.com/incorta
+prod   99vlbougbv9u6693

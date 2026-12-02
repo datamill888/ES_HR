@@ -1,18 +1,69 @@
 /*
- * Theme overrides. This file is yours.
- *
- * The app uses the Incorta design system (@incorta/ui). Every color, radius
- * and font is a CSS variable, listed with its role in
- * node_modules/@incorta/ui/dist/styles/tokens.css. Override one here and every
- * component picks it up:
- *
- *   :root { --primary: #0f766e; --radius: 0.5rem; }
- *   .dark { --primary: #2dd4bf; }
- *
- * To add a NEW color, define the variable and register it with Tailwind so
- * bg-brand, text-brand, etc. exist:
- *
- *   :root { --brand: #0f766e; }
- *   .dark { --brand: #2dd4bf; }
- *   @theme inline { --color-brand: var(--brand); }
+ * EnergySolutions brand theme for the HR Command Center.
+ * Brand colors are sampled from the EnergySolutions logo:
+ *   blue  #0078AE   green #54B948   black wordmark
+ * Every Incorta UI component reads these tokens.
  */
+:root {
+  --es-blue: #0078ae;
+  --es-blue-dark: #005a83;
+  --es-navy: #0b2a4a;
+  --es-green: #54b948;
+  --es-ink: #14212b;
+  --es-canvas: #f3f6f9;
+
+  --primary: var(--es-blue);
+  --primary-foreground: #ffffff;
+  --ring: var(--es-blue);
+  --background: var(--es-canvas);
+  --foreground: var(--es-ink);
+  --card: #ffffff;
+  --card-foreground: var(--es-ink);
+  --secondary-foreground: #5b6b77;
+  --border: #d9e1e8;
+  --separator: #e8edf2;
+  --radius: 0.75rem;
+}
+
+@theme inline {
+  --color-es-blue: var(--es-blue);
+  --color-es-blue-dark: var(--es-blue-dark);
+  --color-es-navy: var(--es-navy);
+  --color-es-green: var(--es-green);
+  --color-es-ink: var(--es-ink);
+  --color-es-canvas: var(--es-canvas);
+}
+
+/* The two-tone rule from EnergySolutions slides: a blue line over a green one. */
+.es-rule {
+  height: 6px;
+  background:
+    linear-gradient(var(--es-blue), var(--es-blue)) top / 100% 2px no-repeat,
+    linear-gradient(var(--es-green), var(--es-green)) bottom / 100% 2px no-repeat;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Board printing: one clean page set per tab, no controls. */
+@media print {
+  @page {
+    size: landscape;
+    margin: 0.4in;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-break {
+    break-before: page;
+  }
+  .es-card {
+    break-inside: avoid;
+    box-shadow: none !important;
+  }
+}

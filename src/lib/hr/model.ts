@@ -1,0 +1,496 @@
+import {
+  AGE_BANDS,
+  CATEGORIES,
+  SEGMENTS,
+  TENURE_BANDS,
+  ageBand,
+  tenureBand,
+  yearsBetween,
+  type Category,
+  type EmployeeRow,
+  type HireRow,
+  type HrPayload,
+  type Segment,
+  type TermRow,
+} from "./shared";
+
+export type Scope = "core" | "all";
+
+export interface Filters {
+  segments: Segment[]; // empty = all
+  scope: Scope;
+  year: number;
+}
+
+const ALL_SEGMENTS: Segment[] = [...SEGMENTS, "Other"];
+const EARLY_EXIT_DAYS = 90;
+
+export interface Counted {
+  name: string;
+  value: number;
+}
+
+export interface BridgeRow {
+  segment: Segment;
+  start: number;
+  terms: number;
+  hires: number;
+  other: number;
+  end: number;
+}
+
+export interface Model {
+  asOf: string | null;
+  year: number;
+  periodStart: string;
+  periodEnd: string;
+  startDate: string | null;
+  endDate: string | null;
+  monthsElapsed: number;
+  years: number[];
+  segments: Segment[];
+  kpi: {
+    headcount: number;
+    startHeadcount: number;
+    hires: number;
+    terms: number;
+    voluntary: number;
+    involuntary: number;
+    retirement: number;
+    netChange: number;
+    volTurnover: number | null; // annualized %
+    totalTurnover: number | null; // annualized %
+    avgTenure: number | null;
+    medianTenure: number | null;
+    retirementEligible: number; // share 55+
+    age60plus: number;
+    earlyExitRate: number | null;
+    firstYearAttrition: number | null; // hires in period who already left
+    hireRetained: number;
+    hireLeft: number;
+    craftHeadcount: number;
+    allHeadcount: number;
+  };
+  bridge: BridgeRow[];
+  turnoverByYear: {
+    year: string;
+    voluntary: number | null;
+    total: number | null;
+    avgHc: number;
+    partial: boolean;
+  }[];
+  monthly: {
+    month: string;
+    hires: number;
+    terms: number;
+    net: number;
+    Voluntary: number;
+    Involuntary: number;
+    Retirement: number;
+    Other: number;
+  }[];
+  hcTrend: ({ date: string } & Partial<Record<Segment, number>> & {
+      total: number;
+    })[];
+  hcBySegment: {
+    segment: Segment;
+    hc: number;
+    start: number;
+    hires: number;
+    terms: number;
+    vol: number;
+    volRate: number | null;
+  }[];
+  roster: EmployeeRow[];
+  hires: HireRow[];
+  terms: TermRow[];
+  breakdown: {
+    department: Counted[];
+    location: Counted[];
+    employeeClass: Counted[];
+    employmentType: Counted[];
+    country: Counted[];
+    tenure: Counted[];
+    age: Counted[];
+    hireDept: Counted[];
+    hireLocation: Counted[];
+    hireTitle: Counted[];
+    termReason: (Counted & { category: Category })[];
+    termTenure: (Counted & Record<Category, number>)[];
+    termSegment: ({ segment: Segment } & Record<Category, number> & {
+        total: number;
+      })[];
+  };
+}
+
+const iso = (d: Date) => d.toISOString().slice(0, 10);
+
+function countBy<T>(
+  rows: T[],
+  key: (r: T) => string | null | undefined,
+  limit?: number,
+): Counted[] {
+  const m = new Map<string, number>();
+  for (const r of rows) {
+    const k = key(r);
+    if (!k) continue;
+    m.set(k, (m.get(k) ?? 0) + 1);
+  }
+  const out = [...m]
+    .map(([name, value]) => ({ name, value }))
+    .sort((a, b) => b.value - a.value);
+  return limit ? out.slice(0, limit) : out;
+}
+
+function ordered(counts: Counted[], order: readonly string[]): Counted[] {
+  const m = new Map(counts.map((c) => [c.name, c.value]));
+  return order.map((name) => ({ name, value: m.get(name) ?? 0 }));
+}
+
+/** Last snapshot date per month (snapshots are daily in places, sparse in others). */
+function monthEndDates(dates: string[]): string[] {
+  const byMonth = new Map<string, string>();
+  for (const d of dates) {
+    const m = d.slice(0, 7);
+    const cur = byMonth.get(m);
+    if (!cur || d > cur) byMonth.set(m, d);
+  }
+  return [...byMonth.values()].sort();
+}
+
+export function availableYears(p: HrPayload): number[] {
+  const ys = new Set<number>();
+  for (const t of p.terms) ys.add(Number(t.terminationDate.slice(0, 4)));
+  for (const h of p.hires) ys.add(Number(h.hireDate.slice(0, 4)));
+  for (const s of p.snapshots) ys.add(Number(s.date.slice(0, 4)));
+  const asOfYear = p.asOf
+    ? Number(p.asOf.slice(0, 4))
+    : new Date().getUTCFullYear();
+  return [...ys]
+    .filter((y) => y >= 2025 && y <= asOfYear)
+    .sort((a, b) => b - a);
+}
+
+export function buildModel(p: HrPayload, f: Filters): Model {
+  const segSet = new Set<Segment>(
+    f.segments.length ? f.segments : ALL_SEGMENTS,
+  );
+  const inScope = (r: { segment: Segment; core: boolean }) =>
+    segSet.has(r.segment) && (f.scope === "all" || r.core);
+
+  const asOf = p.asOf;
+  const asOfYear = asOf ? Number(asOf.slice(0, 4)) : f.year;
+  const periodStart = `${f.year}-01-01`;
+  const periodEnd = f.year >= asOfYear && asOf ? asOf : `${f.year}-12-31`;
+  const monthsElapsed =
+    f.year >= asOfYear && asOf
+      ? Math.max(
+          0.5,
+          ((Date.parse(asOf) - Date.parse(periodStart)) / 86_400_000 + 1) /
+            30.4375,
+        )
+      : 12;
+
+  // ---------------------------------------------------------------- headcount
+  const snaps = p.snapshots.filter(inScope);
+  const dates = [...new Set(p.snapshots.map((s) => s.date))].sort();
+  const hcAt = (date: string | null) => {
+    const by = new Map<Segment, number>();
+    if (!date) return by;
+    for (const s of snaps)
+      if (s.date === date) by.set(s.segment, (by.get(s.segment) ?? 0) + s.hc);
+    return by;
+  };
+  const sum = (m: Map<Segment, number>) =>
+    [...m.values()].reduce((a, b) => a + b, 0);
+
+  // Opening headcount: last snapshot before the year starts, else the first in it.
+  const startDate =
+    [...dates].reverse().find((d) => d < periodStart) ??
+    dates.find((d) => d >= periodStart && d <= periodEnd) ??
+    null;
+  const endDate = [...dates].reverse().find((d) => d <= periodEnd) ?? null;
+  const startBy = hcAt(startDate);
+  const endBy = hcAt(endDate);
+
+  // ---------------------------------------------------------------- flows
+  const inPeriod = (d: string) => d >= periodStart && d <= periodEnd;
+  const hires = p.hires.filter((h) => inScope(h) && inPeriod(h.hireDate));
+  const terms = p.terms.filter(
+    (t) => inScope(t) && inPeriod(t.terminationDate),
+  );
+  const byCat = (cat: Category) =>
+    terms.filter((t) => t.category === cat).length;
+
+  const segmentsShown = (
+    f.segments.length ? f.segments : [...SEGMENTS]
+  ) as Segment[];
+
+  const bridge: BridgeRow[] = segmentsShown.map((segment) => {
+    const start = startBy.get(segment) ?? 0;
+    const end = endBy.get(segment) ?? 0;
+    const h = hires.filter((x) => x.segment === segment).length;
+    const t = terms.filter((x) => x.segment === segment).length;
+    return {
+      segment,
+      start,
+      terms: t,
+      hires: h,
+      other: end - start - h + t,
+      end,
+    };
+  });
+
+  // Average headcount over a year: mean of month-end snapshots in that year.
+  const avgHcForYear = (y: number) => {
+    const me = monthEndDates(dates.filter((d) => d.startsWith(`${y}-`)));
+    const prior = [...dates].reverse().find((d) => d < `${y}-01-01`);
+    const pts = (prior ? [prior, ...me] : me).filter(
+      (d) => d <= (y >= asOfYear && asOf ? asOf : `${y}-12-31`),
+    );
+    if (!pts.length) return 0;
+    return pts.reduce((a, d) => a + sum(hcAt(d)), 0) / pts.length;
+  };
+
+  const years = availableYears(p);
+  const turnoverByYear = [...years].sort().map((y) => {
+    const ps = `${y}-01-01`;
+    const pe = y >= asOfYear && asOf ? asOf : `${y}-12-31`;
+    const months =
+      y >= asOfYear && asOf
+        ? Math.max(
+            0.5,
+            ((Date.parse(pe) - Date.parse(ps)) / 86_400_000 + 1) / 30.4375,
+          )
+        : 12;
+    const t = p.terms.filter(
+      (x) => inScope(x) && x.terminationDate >= ps && x.terminationDate <= pe,
+    );
+    const avgHc = avgHcForYear(y);
+    const ann = 12 / months;
+    return {
+      year: y >= asOfYear ? `${y} YTD` : String(y),
+      voluntary: avgHc
+        ? (t.filter((x) => x.category === "Voluntary").length / avgHc) *
+          ann *
+          100
+        : null,
+      total: avgHc ? (t.length / avgHc) * ann * 100 : null,
+      avgHc,
+      partial: y >= asOfYear,
+    };
+  });
+
+  const avgHc = avgHcForYear(f.year);
+  const ann = 12 / monthsElapsed;
+  const voluntary = byCat("Voluntary");
+
+  // ---------------------------------------------------------------- roster
+  const roster = p.roster.filter(inScope);
+  const tenures = roster
+    .map((r) => yearsBetween(r.hireDate, asOf ?? ""))
+    .filter((v): v is number => v != null)
+    .sort((a, b) => a - b);
+  const ages = roster
+    .map((r) => r.age)
+    .filter((a): a is number => a != null && a > 14 && a < 100);
+
+  // ---------------------------------------------------------------- retention
+  const leftById = new Map<string, string>();
+  for (const t of p.terms) {
+    if (!t.id) continue;
+    const prev = leftById.get(t.id);
+    if (!prev || t.terminationDate > prev)
+      leftById.set(t.id, t.terminationDate);
+  }
+  let hireLeft = 0;
+  for (const h of hires) {
+    const left = h.id ? leftById.get(h.id) : undefined;
+    if (left && left >= h.hireDate) hireLeft++;
+  }
+
+  const earlyExits = terms.filter((t) => {
+    const y = yearsBetween(t.hireDate, t.terminationDate);
+    return y != null && y * 365.25 <= EARLY_EXIT_DAYS;
+  }).length;
+
+  // ---------------------------------------------------------------- monthly
+  const monthMap = new Map<string, Model["monthly"][number]>();
+  for (let m = 0; m < 12; m++) {
+    const key = `${f.year}-${String(m + 1).padStart(2, "0")}`;
+    if (`${key}-01` > periodEnd) break;
+    monthMap.set(key, {
+      month: key,
+      hires: 0,
+      terms: 0,
+      net: 0,
+      Voluntary: 0,
+      Involuntary: 0,
+      Retirement: 0,
+      Other: 0,
+    });
+  }
+  for (const h of hires) {
+    const m = monthMap.get(h.hireDate.slice(0, 7));
+    if (m) m.hires++;
+  }
+  for (const t of terms) {
+    const m = monthMap.get(t.terminationDate.slice(0, 7));
+    if (m) {
+      m.terms++;
+      m[t.category]++;
+    }
+  }
+  for (const m of monthMap.values()) m.net = m.hires - m.terms;
+
+  // ---------------------------------------------------------------- trend
+  const trendDates = monthEndDates(dates);
+  if (asOf && !trendDates.includes(asOf)) trendDates.push(asOf);
+  const hcTrend = trendDates.map((date) => {
+    const by = hcAt(date);
+    const point: Model["hcTrend"][number] = { date, total: sum(by) };
+    for (const s of segmentsShown) point[s] = by.get(s) ?? 0;
+    return point;
+  });
+
+  const hcBySegment = segmentsShown.map((segment) => {
+    const b = bridge.find((x) => x.segment === segment)!;
+    const vol = terms.filter(
+      (t) => t.segment === segment && t.category === "Voluntary",
+    ).length;
+    const segAvg = (b.start + b.end) / 2;
+    return {
+      segment,
+      hc: b.end,
+      start: b.start,
+      hires: b.hires,
+      terms: b.terms,
+      vol,
+      volRate: segAvg ? (vol / segAvg) * ann * 100 : null,
+    };
+  });
+
+  // ---------------------------------------------------------------- breakdowns
+  const termReason = countBy(terms, (t) => t.reason, 14).map((c) => ({
+    ...c,
+    category:
+      terms.find((t) => t.reason === c.name)?.category ?? ("Other" as Category),
+  }));
+  const termTenure = TENURE_BANDS.map((band) => {
+    const row = {
+      name: band,
+      value: 0,
+      Voluntary: 0,
+      Involuntary: 0,
+      Retirement: 0,
+      Other: 0,
+    };
+    for (const t of terms) {
+      if (tenureBand(yearsBetween(t.hireDate, t.terminationDate)) !== band)
+        continue;
+      row.value++;
+      row[t.category]++;
+    }
+    return row;
+  });
+  const termSegment = segmentsShown.map((segment) => {
+    const row = {
+      segment,
+      total: 0,
+      Voluntary: 0,
+      Involuntary: 0,
+      Retirement: 0,
+      Other: 0,
+    };
+    for (const t of terms) {
+      if (t.segment !== segment) continue;
+      row.total++;
+      row[t.category]++;
+    }
+    return row;
+  });
+
+  const allNow = p.snapshots.filter(
+    (s) => s.date === endDate && segSet.has(s.segment),
+  );
+  const allHeadcount = allNow.reduce((a, s) => a + s.hc, 0);
+  const coreHeadcount = allNow
+    .filter((s) => s.core)
+    .reduce((a, s) => a + s.hc, 0);
+
+  return {
+    asOf,
+    year: f.year,
+    periodStart,
+    periodEnd,
+    startDate,
+    endDate,
+    monthsElapsed,
+    years,
+    segments: segmentsShown,
+    kpi: {
+      headcount: sum(endBy),
+      startHeadcount: sum(startBy),
+      hires: hires.length,
+      terms: terms.length,
+      voluntary,
+      involuntary: byCat("Involuntary"),
+      retirement: byCat("Retirement"),
+      netChange: sum(endBy) - sum(startBy),
+      volTurnover: avgHc ? (voluntary / avgHc) * ann * 100 : null,
+      totalTurnover: avgHc ? (terms.length / avgHc) * ann * 100 : null,
+      avgTenure: tenures.length
+        ? tenures.reduce((a, b) => a + b, 0) / tenures.length
+        : null,
+      medianTenure: tenures.length
+        ? tenures[Math.floor(tenures.length / 2)]
+        : null,
+      retirementEligible: ages.length
+        ? ages.filter((a) => a >= 55).length / ages.length
+        : 0,
+      age60plus: ages.length
+        ? ages.filter((a) => a >= 60).length / ages.length
+        : 0,
+      earlyExitRate: terms.length ? earlyExits / terms.length : null,
+      firstYearAttrition: hires.length ? hireLeft / hires.length : null,
+      hireRetained: hires.length - hireLeft,
+      hireLeft,
+      craftHeadcount: allHeadcount - coreHeadcount,
+      allHeadcount,
+    },
+    bridge,
+    turnoverByYear,
+    monthly: [...monthMap.values()],
+    hcTrend,
+    hcBySegment,
+    roster,
+    hires,
+    terms,
+    breakdown: {
+      department: countBy(roster, (r) => r.department, 12),
+      location: countBy(roster, (r) => r.location, 12),
+      employeeClass: countBy(roster, (r) => r.employeeClass),
+      employmentType: countBy(roster, (r) => r.employmentType),
+      country: countBy(roster, (r) => r.country),
+      tenure: ordered(
+        countBy(roster, (r) =>
+          tenureBand(yearsBetween(r.hireDate, asOf ?? "")),
+        ),
+        TENURE_BANDS,
+      ),
+      age: ordered(
+        countBy(roster, (r) => ageBand(r.age)),
+        AGE_BANDS,
+      ),
+      hireDept: countBy(hires, (h) => h.department, 10),
+      hireLocation: countBy(hires, (h) => h.location, 10),
+      hireTitle: countBy(hires, (h) => h.title, 10),
+      termReason,
+      termTenure,
+      termSegment,
+    },
+  };
+}
+
+export const CATEGORY_LIST = CATEGORIES;
+export { iso };
