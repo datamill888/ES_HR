@@ -164,6 +164,32 @@ function monthEndDates(dates: string[]): string[] {
   return [...byMonth.values()].sort();
 }
 
+/**
+ * The payload as it stood on `date`: snapshots, hires and exits after it are
+ * dropped and the roster is the one from the last snapshot on or before it.
+ */
+export function asOfPayload(
+  p: HrPayload,
+  date: string,
+  roster: EmployeeRow[],
+): HrPayload {
+  return {
+    ...p,
+    asOf: date,
+    snapshots: p.snapshots.filter((s) => s.date <= date),
+    hires: p.hires.filter((h) => h.hireDate <= date),
+    terms: p.terms.filter((t) => t.terminationDate <= date),
+    roster,
+  };
+}
+
+/** Last snapshot date on or before `date`. */
+export function snapshotOnOrBefore(p: HrPayload, date: string): string | null {
+  let best: string | null = null;
+  for (const s of p.snapshots) if (s.date <= date && (!best || s.date > best)) best = s.date;
+  return best;
+}
+
 export function availableYears(p: HrPayload): number[] {
   const ys = new Set<number>();
   for (const t of p.terms) ys.add(Number(t.terminationDate.slice(0, 4)));
@@ -361,7 +387,6 @@ export function buildModel(p: HrPayload, f: Filters): Model {
 
   // ---------------------------------------------------------------- trend
   const trendDates = monthEndDates(dates);
-  if (asOf && !trendDates.includes(asOf)) trendDates.push(asOf);
   const hcTrend = trendDates.map((date) => {
     const by = hcAt(date);
     const point: Model["hcTrend"][number] = { date, total: sum(by) };

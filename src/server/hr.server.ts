@@ -116,7 +116,7 @@ async function loadSnapshots(
   };
 }
 
-async function loadRoster(
+export async function loadRoster(
   request: Request,
   asOf: string,
 ): Promise<EmployeeRow[]> {

@@ -30,8 +30,14 @@ import {
 import { cx } from "@/components/hr/ui";
 import { normalizeContent } from "@/lib/hr/board-update";
 import { getBoardUpdate } from "@/lib/hr/board-update.functions";
-import { getHrData } from "@/lib/hr/hr.functions";
-import { availableYears, buildModel, type Scope } from "@/lib/hr/model";
+import { getHrData, getRosterAt } from "@/lib/hr/hr.functions";
+import {
+  asOfPayload,
+  availableYears,
+  buildModel,
+  snapshotOnOrBefore,
+  type Scope,
+} from "@/lib/hr/model";
 import {
   CLASS_GROUPS,
   DIVISIONS,
@@ -63,6 +69,11 @@ const searchSchema = z.object({
   div: z.array(z.enum(DIVISIONS)).optional().catch(undefined),
   cls: z.array(z.enum(CLASS_GROUPS)).optional().catch(undefined),
   year: z.number().int().min(2000).max(2100).optional().catch(undefined),
+  asof: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .catch(undefined),
 });
 
 export const Route = createFileRoute("/")({
@@ -285,7 +296,7 @@ function Header({
 }) {
   return (
     <header className="bg-white">
-      <div className="mx-auto flex max-w-[1600px] items-center gap-5 px-6 py-4">
+      <div className="mx-auto flex items-center gap-5 px-6 py-4">
         <img
           src="/energysolutions-logo.png"
           alt="EnergySolutions"
@@ -350,7 +361,28 @@ function CommandCenter() {
     staleTime: 5 * 60_000,
   });
 
-  const data = query.data;
+  const raw = query.data;
+  const latestDate = raw?.asOf ?? null;
+  const firstDate = raw?.snapshots[0]?.date ?? null;
+  // "As of" a past date: everything is cut off at that day and the roster
+  // comes from the last headcount snapshot on or before it.
+  const asOfReq =
+    search.asof && latestDate && search.asof < latestDate ? search.asof : null;
+  const snapDate = raw && asOfReq ? snapshotOnOrBefore(raw, asOfReq) : null;
+  const rosterQuery = useQuery({
+    queryKey: ["hr-roster", snapDate],
+    queryFn: () => getRosterAt({ data: { date: snapDate! } }),
+    enabled: !!snapDate,
+    staleTime: 5 * 60_000,
+  });
+  const data = useMemo(() => {
+    if (!raw) return undefined;
+    if (!asOfReq) return raw;
+    if (!snapDate) return asOfPayload(raw, asOfReq, []);
+    return rosterQuery.data
+      ? asOfPayload(raw, asOfReq, rosterQuery.data)
+      : undefined;
+  }, [raw, asOfReq, snapDate, rosterQuery.data]);
   const years = useMemo(() => (data ? availableYears(data) : []), [data]);
   const tab: TabId = search.tab ?? "summary";
   const segments = useMemo(() => (search.seg ?? []) as Segment[], [search.seg]);
@@ -429,6 +461,7 @@ function CommandCenter() {
     segments.length > 0 ||
     divisions.length > 0 ||
     classes.length > 0 ||
+    !!asOfReq ||
     scope !== "all";
 
   const set = (patch: Partial<z.infer<typeof searchSchema>>) =>
@@ -454,13 +487,16 @@ function CommandCenter() {
     <div className="min-h-screen bg-es-canvas">
       <Header
         asOf={data?.asOf ?? null}
-        onRefresh={() => void query.refetch()}
+        onRefresh={() => {
+          void query.refetch();
+          if (snapDate) void rosterQuery.refetch();
+        }}
         refreshing={query.isFetching}
         pack={pack}
       />
 
       <div className="no-print sticky top-0 z-20 border-b border-border bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-6 gap-y-2 px-6">
+        <div className="mx-auto flex flex-wrap items-center gap-x-6 gap-y-2 px-6">
           <nav
             className="-mb-px flex gap-1 overflow-x-auto"
             aria-label="Sections"
@@ -536,6 +572,42 @@ function CommandCenter() {
                 </button>
               ))}
             </div>
+            <label
+              className={cx(
+                "inline-flex h-8 items-center gap-1.5 rounded-full border pl-3 pr-1 text-xs font-medium",
+                asOfReq
+                  ? "border-es-blue bg-es-blue/10 text-es-blue"
+                  : "border-border bg-white text-es-ink",
+              )}
+              title="Show the dashboard as it stood on a past date"
+            >
+              <span className="text-secondary-foreground">As of</span>
+              <input
+                type="date"
+                value={asOfReq ?? latestDate ?? ""}
+                min={firstDate ?? undefined}
+                max={latestDate ?? undefined}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  set({
+                    asof: v && latestDate && v < latestDate ? v : undefined,
+                    year: undefined,
+                  });
+                }}
+                className="h-7 bg-transparent text-xs outline-none"
+                aria-label="As of date"
+              />
+              {asOfReq && (
+                <button
+                  type="button"
+                  onClick={() => set({ asof: undefined, year: undefined })}
+                  className="inline-flex size-6 items-center justify-center rounded-full hover:bg-white"
+                  title="Back to latest data"
+                >
+                  <X className="size-3.5" />
+                </button>
+              )}
+            </label>
             <select
               value={year}
               onChange={(e) =>
@@ -576,6 +648,7 @@ function CommandCenter() {
                     scope: undefined,
                     div: undefined,
                     cls: undefined,
+                    asof: undefined,
                   })
                 }
                 className="inline-flex h-8 items-center gap-1 rounded-full px-2 text-xs font-medium text-secondary-foreground hover:text-es-ink"
@@ -589,7 +662,7 @@ function CommandCenter() {
       </div>
 
       <BoardPackContext.Provider value={pack}>
-        <main className="mx-auto max-w-[1600px] px-6 py-6">
+        <main className="mx-auto px-6 py-6">
           {/* Printed pages carry the active filters so a board PDF is self-describing. */}
           {model && (
             <div className="mb-4 hidden text-xs text-secondary-foreground print:block">
@@ -602,7 +675,25 @@ function CommandCenter() {
               {viewLabel ? ` · ${viewLabel}` : ""}
             </div>
           )}
-          {query.isError ? (
+          {asOfReq && data && (
+            <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-es-blue/30 bg-es-blue/5 px-4 py-2.5 text-sm">
+              <span className="font-semibold text-es-blue">
+                Viewing as of {formatDate(asOfReq)}
+              </span>
+              <span className="text-secondary-foreground">
+                Hires and exits through {formatDate(asOfReq)}; headcount and
+                roster from the {formatDate(snapDate)} snapshot.
+              </span>
+              <button
+                type="button"
+                onClick={() => set({ asof: undefined, year: undefined })}
+                className="ml-auto text-xs font-medium text-es-blue hover:underline"
+              >
+                Back to latest ({formatDate(latestDate)})
+              </button>
+            </div>
+          )}
+          {query.isError || rosterQuery.isError ? (
             <div className="flex items-start gap-3 rounded-xl border border-[#ffccc7] bg-[#fff5f5] p-5 text-sm">
               <AlertCircle className="mt-0.5 size-5 shrink-0 text-[#b4232c]" />
               <div>
@@ -610,7 +701,8 @@ function CommandCenter() {
                   HR data didn't load
                 </div>
                 <p className="mt-1 text-secondary-foreground">
-                  {(query.error as Error)?.message ?? "Unknown error"}
+                  {((query.error ?? rosterQuery.error) as Error)?.message ??
+                    "Unknown error"}
                 </p>
                 <button
                   type="button"
@@ -641,7 +733,7 @@ function CommandCenter() {
         </main>
       </BoardPackContext.Provider>
 
-      <footer className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2 px-6 pb-8 text-[11px] uppercase tracking-[0.12em] text-secondary-foreground">
+      <footer className="mx-auto flex flex-wrap items-center justify-between gap-2 px-6 pb-8 text-[11px] uppercase tracking-[0.12em] text-secondary-foreground">
         <span>Proprietary and confidential</span>
         <span>
           EnergySolutions · Source: Incorta Catalog_HR
