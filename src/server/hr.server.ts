@@ -9,6 +9,7 @@ import {
   divisionOf,
   classGroupOf,
   classCodeOf,
+  typeOf,
   type EmployeeRow,
   type HireHistoryRow,
   type HireRow,
@@ -71,24 +72,26 @@ async function loadSnapshots(
     craft: number;
     div: string | null;
     cls: string | null;
+    et: string | null;
     hc: number;
   }>(
     request,
     // Each person counts once per snapshot, even with several assignments
     // in different business units.
-    `SELECT d, bu, craft, div, cls, COUNT(*)::float8 AS hc
+    `SELECT d, bu, craft, div, cls, et, COUNT(*)::float8 AS hc
      FROM (
        SELECT CAST("Snp_Date" AS VARCHAR) AS d,
               "Employee_Id" AS id,
               MIN("businessUnit") AS bu,
               MIN("NewHRDivision") AS div,
               MIN("Employee_Class") AS cls,
+              MIN("label_localized") AS et,
               MAX(CASE WHEN ${HC_CRAFT} THEN 1 ELSE 0 END) AS craft
        FROM ${HEADCOUNT}
        WHERE "Snp_Date" IS NOT NULL AND ${HC_SCOPE}
        GROUP BY 1, 2
      ) e
-     GROUP BY 1, 2, 3, 4, 5`,
+     GROUP BY 1, 2, 3, 4, 5, 6`,
   );
   const merged = new Map<string, SnapshotPoint>();
   let asOf: string | null = null;
@@ -99,13 +102,15 @@ async function loadSnapshots(
     const division = divisionOf(r.div);
     const classGroup = classGroupOf(r.cls);
     const classCode = classCodeOf(r.cls);
-    const key = `${date}|${segment}|${core}|${division}|${classCode}`;
+    const employmentType = typeOf(r.et);
+    const key = `${date}|${segment}|${core}|${division}|${classCode}|${employmentType}`;
     const p = merged.get(key) ?? {
       date,
       segment,
       division,
       classGroup,
       classCode,
+      employmentType,
       core,
       hc: 0,
     };
@@ -162,7 +167,7 @@ export async function loadRoster(
         location: clean(s(r.location)),
         country: s(r.country) === "USA" ? "United States" : s(r.country),
         employeeClass: s(r.employee_class),
-        employmentType: s(r.employment_type),
+        employmentType: typeOf(s(r.employment_type)),
         businessUnit: s(r.bu),
         segment: segmentOf(s(r.bu)),
         division: divisionOf(s(r.division)),
@@ -175,6 +180,26 @@ export async function loadRoster(
     });
   }
   return [...byId.values()].map((v) => v.row);
+}
+
+/**
+ * Employment type per employee, from their most recent headcount snapshot
+ * (the termination and hire feeds don't carry it).
+ */
+async function loadTypes(request: Request): Promise<Map<string, string>> {
+  const rows = await sqlQuery<{ id: string; t: string | null }>(
+    request,
+    `SELECT CAST(h."Employee_Id" AS VARCHAR) AS id, MIN(h."label_localized") AS t
+     FROM ${HEADCOUNT} h
+     JOIN (SELECT "Employee_Id" AS eid, MAX("Snp_Date") AS d
+           FROM ${HEADCOUNT}
+           WHERE "label_localized" IS NOT NULL
+           GROUP BY 1) m
+       ON m.eid = h."Employee_Id" AND m.d = h."Snp_Date"
+     WHERE h."label_localized" IS NOT NULL
+     GROUP BY 1`,
+  );
+  return new Map(rows.map((r) => [s(r.id), s(r.t)]));
 }
 
 async function loadHires(request: Request): Promise<HireRow[]> {
@@ -202,6 +227,7 @@ async function loadHires(request: Request): Promise<HireRow[]> {
       division: divisionOf(s(r.division)),
       classGroup: classGroupOf(cls),
       classCode: classCodeOf(cls),
+      employmentType: "",
       core: isCoreClass(cls),
       hireDate: s(r.hire_date),
     };
@@ -241,6 +267,7 @@ async function loadTerms(request: Request): Promise<TermRow[]> {
       division: divisionOf(s(r.division)),
       classGroup: classGroupOf(cls),
       classCode: classCodeOf(cls),
+      employmentType: "",
       core: isCoreClass(cls),
       hireDate: s(r.hire_date),
       // The feed records the day after the last day worked.
@@ -326,12 +353,15 @@ function dropNoStarts(hires: HireRow[], terms: TermRow[]) {
 }
 
 export async function loadHrPayload(request: Request): Promise<HrPayload> {
-  const [snap, hires, terms, hireHistory] = await Promise.all([
+  const [snap, hires, terms, hireHistory, types] = await Promise.all([
     loadSnapshots(request),
     loadHires(request),
     loadTerms(request),
     loadHireHistory(request).catch(() => [] as HireHistoryRow[]),
+    loadTypes(request).catch(() => new Map<string, string>()),
   ]);
+  for (const r of [...hires, ...terms])
+    r.employmentType = typeOf(types.get(r.id));
   const roster = snap.asOf ? await loadRoster(request, snap.asOf) : [];
   const { hires: keptHires, terms: keptTerms } = dropNoStarts(hires, terms);
   return {

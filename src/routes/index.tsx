@@ -46,6 +46,7 @@ import {
 } from "@/lib/hr/model";
 import {
   BLANK_CLASS,
+  NO_TYPE,
   CLASS_GROUPS,
   CLASS_CODE_LABEL,
   DIVISIONS,
@@ -80,6 +81,7 @@ const searchSchema = z.object({
   div: z.array(z.enum(DIVISIONS)).optional().catch(undefined),
   cls: z.array(z.enum(CLASS_GROUPS)).optional().catch(undefined),
   ec: z.array(z.string().max(80)).max(80).optional().catch(undefined),
+  et: z.array(z.string().max(80)).max(40).optional().catch(undefined),
   by: z.enum(["segment", "division"]).optional().catch(undefined),
   year: z.number().int().min(2000).max(2100).optional().catch(undefined),
   asof: z
@@ -453,6 +455,20 @@ function CommandCenter() {
       c === BLANK_CLASS ? 3 : CLASS_CODE_LABEL[c] ? 0 : /\s/.test(c) ? 2 : 1;
     return [...set].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   }, [raw, classCodes]);
+  const types = useMemo(() => search.et ?? [], [search.et]);
+  // Employment types present in headcount (hires/exits take the person's type).
+  const typeOptions = useMemo(() => {
+    if (!raw) return types;
+    const set = new Set<string>(types);
+    for (const p of raw.snapshots) set.add(p.employmentType);
+    for (const h of raw.hires) set.add(h.employmentType);
+    for (const t of raw.terms)
+      if (t.terminationDate >= "2025-01-01") set.add(t.employmentType);
+    return [...set].sort(
+      (a, b) =>
+        Number(a === NO_TYPE) - Number(b === NO_TYPE) || a.localeCompare(b),
+    );
+  }, [raw, types]);
   const year =
     search.year && years.includes(search.year)
       ? search.year
@@ -468,10 +484,21 @@ function CommandCenter() {
             divisions,
             classes,
             classCodes,
+            types,
             groupBy,
           })
         : null,
-    [data, segments, scope, year, divisions, classes, classCodes, groupBy],
+    [
+      data,
+      segments,
+      scope,
+      year,
+      divisions,
+      classes,
+      classCodes,
+      types,
+      groupBy,
+    ],
   );
   // Turnover under a candidate reason mapping, for the editor's preview.
   const previewTurnover = useCallback(
@@ -479,16 +506,36 @@ function CommandCenter() {
       if (!base) return { vol: null, total: null };
       const m = buildModel(
         { ...base, terms: applyReasonMap(base.terms, map) },
-        { segments, scope, year, divisions, classes, classCodes, groupBy },
+        {
+          segments,
+          scope,
+          year,
+          divisions,
+          classes,
+          classCodes,
+          types,
+          groupBy,
+        },
       );
       return { vol: m.kpi.volTurnover, total: m.kpi.totalTurnover };
     },
-    [base, segments, scope, year, divisions, classes, classCodes, groupBy],
+    [
+      base,
+      segments,
+      scope,
+      year,
+      divisions,
+      classes,
+      classCodes,
+      types,
+      groupBy,
+    ],
   );
   const viewLabel = [
     divisions.length ? `Division: ${divisions.join(", ")}` : "",
     classes.length ? `Class group: ${classes.join(", ")}` : "",
     classCodes.length ? `Employee class: ${classCodes.join(", ")}` : "",
+    types.length ? `Employee type: ${types.join(", ")}` : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -541,6 +588,7 @@ function CommandCenter() {
     divisions.length > 0 ||
     classes.length > 0 ||
     classCodes.length > 0 ||
+    types.length > 0 ||
     !!asOfReq ||
     scope !== "all";
 
@@ -750,6 +798,13 @@ function CommandCenter() {
               optionLabel={classCodeName}
               onChange={(v) => set({ ec: v.length ? v : undefined })}
             />
+            <MultiSelect
+              label="Employee type"
+              title="Employment type from Headcount (US - Regular Full-Time, Union, Temporary…). Hires and exits use the person's most recent headcount record."
+              options={typeOptions}
+              value={types}
+              onChange={(v) => set({ et: v.length ? v : undefined })}
+            />
             {filtersActive && (
               <button
                 type="button"
@@ -760,6 +815,7 @@ function CommandCenter() {
                     div: undefined,
                     cls: undefined,
                     ec: undefined,
+                    et: undefined,
                     asof: undefined,
                   })
                 }

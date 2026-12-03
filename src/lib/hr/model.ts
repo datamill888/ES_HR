@@ -30,6 +30,8 @@ export interface Filters {
   classes?: ClassGroup[]; // empty = all
   /** Raw employee class codes (C1, S1, FR, "Employee - US"…); empty = all. */
   classCodes?: string[];
+  /** Employment types ("US - Regular Full-Time"…); empty = all. */
+  types?: string[];
   /** How charts and tables group: business-unit segment (default) or division. */
   groupBy?: GroupBy;
 }
@@ -63,6 +65,7 @@ export interface ScopeKeys {
   division: Division;
   classGroup: ClassGroup;
   classCode: string;
+  employmentType: string;
 }
 
 export interface Model {
@@ -241,12 +244,14 @@ export function buildModel(p: HrPayload, f: Filters): Model {
   const divSet = f.divisions?.length ? new Set(f.divisions) : null;
   const clsSet = f.classes?.length ? new Set(f.classes) : null;
   const codeSet = f.classCodes?.length ? new Set(f.classCodes) : null;
+  const typeSet = f.types?.length ? new Set(f.types) : null;
   const inScope = (r: ScopeKeys) =>
     segSet.has(r.segment) &&
     (f.scope === "all" || r.core) &&
     (!divSet || divSet.has(r.division)) &&
     (!clsSet || clsSet.has(r.classGroup)) &&
-    (!codeSet || codeSet.has(r.classCode));
+    (!codeSet || codeSet.has(r.classCode)) &&
+    (!typeSet || typeSet.has(r.employmentType));
   const groupBy: GroupBy = f.groupBy ?? "segment";
   const keyOf = (r: { segment: Segment; division: Division }): GroupKey =>
     groupBy === "division" ? r.division : r.segment;

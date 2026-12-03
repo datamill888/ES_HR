@@ -131,6 +131,11 @@ export function classCodeOf(v: string | null | undefined): string {
 }
 export const BLANK_CLASS = "(Blank)";
 
+/** Employment type when the person has none in Headcount. */
+export const NO_TYPE = "(Not in headcount)";
+export const typeOf = (v: string | null | undefined) =>
+  (v ?? "").trim() || NO_TYPE;
+
 /** Descriptions for class codes, from Headcount's own class labels. */
 export const CLASS_CODE_LABEL: Record<string, string> = {
   C1: "Craft – Union",
@@ -302,6 +307,7 @@ export interface EmployeeRow {
   location: string;
   country: string;
   employeeClass: string;
+  /** Headcount's employment type ("US - Regular Full-Time"…); see typeOf. */
   employmentType: string;
   businessUnit: string;
   segment: Segment;
@@ -328,6 +334,8 @@ export interface HireRow {
   classGroup: ClassGroup;
   /** Raw class code ("C1", "FR", "Employee - US"); see classCodeOf. */
   classCode: string;
+  /** Employment type from the person\'s latest headcount snapshot. */
+  employmentType: string;
   core: boolean;
   hireDate: string;
 }
@@ -344,6 +352,8 @@ export interface TermRow {
   classGroup: ClassGroup;
   /** Raw class code ("C1", "FR", "Employee - US"); see classCodeOf. */
   classCode: string;
+  /** Employment type from the person\'s latest headcount snapshot. */
+  employmentType: string;
   core: boolean;
   hireDate: string;
   terminationDate: string;
@@ -362,6 +372,8 @@ export interface SnapshotPoint {
   division: Division;
   classGroup: ClassGroup;
   classCode: string;
+  /** Employment type from the person\'s latest headcount snapshot. */
+  employmentType: string;
   core: boolean;
   hc: number;
 }

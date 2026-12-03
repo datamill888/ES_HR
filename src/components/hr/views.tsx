@@ -943,6 +943,10 @@ export function DefinitionsView({ model }: { model: Model }) {
       "Filter by the raw class code, as in the Terminations app: hires and exits carry the code (C1, S1, FR…); Headcount labels such as “C1-Craft-Union” are reduced to their code, and labels without one (“Employee - US”, “Driver - Canada”) are kept as they are. Class group rolls these codes up into craft/staff/union groups.",
     ],
     [
+      "Employee type",
+      "Headcount's employment type (US/Canada – Regular, Union, Temporary or Project; Full- or Part-Time). Hires and exits don't carry a type, so each takes the type from the person's most recent headcount snapshot; people never in Headcount show as “(Not in headcount)”.",
+    ],
+    [
       "Voluntary turnover %",
       "Voluntary exits ÷ average headcount (mean of month-end snapshots, including the opening snapshot), annualized for a partial year (× 12 ÷ months elapsed). Years before 2025 are the figures previously reported to the board, because termination detail in Catalog_HR starts in 2025.",
     ],
