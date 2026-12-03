@@ -79,11 +79,49 @@
       "policies": {},
       "schema": "",
       "uniqueConstraints": {}
+    },
+    "public.term_reason_categories": {
+      "checkConstraints": {},
+      "columns": {
+        "category": {
+          "name": "category",
+          "notNull": true,
+          "primaryKey": false,
+          "type": "text"
+        },
+        "reason_code": {
+          "name": "reason_code",
+          "notNull": true,
+          "primaryKey": true,
+          "type": "text"
+        },
+        "updated_at": {
+          "default": "now()",
+          "name": "updated_at",
+          "notNull": true,
+          "primaryKey": false,
+          "type": "timestamp with time zone"
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "notNull": true,
+          "primaryKey": false,
+          "type": "text"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "foreignKeys": {},
+      "indexes": {},
+      "isRLSEnabled": false,
+      "name": "term_reason_categories",
+      "policies": {},
+      "schema": "",
+      "uniqueConstraints": {}
     }
   },
   "version": "7",
   "views": {},
-  "id": "e9ef18a7404229683e7e58183530602417ff1ccf13711aca72c3db40812cc45e",
-  "prevId": "35555aa09bfc69b343d8d413cced5f19ebcfe0dee6a0641343b911c497caad35",
-  "schemaHash": "56d7b1535bd1ccea857219c81578eb058ba4094d41438ecf5a8685842caf4c6d"
+  "id": "f19711665acfe4f3391d4968913877786072c43d596028a23aebfe01ebe4d9d0",
+  "prevId": "e9ef18a7404229683e7e58183530602417ff1ccf13711aca72c3db40812cc45e",
+  "schemaHash": "b4c5da392a0ab4092647ca2aba4cd1378d81c4a27456af9ec42d96884e040d3e"
 }
