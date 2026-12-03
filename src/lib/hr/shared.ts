@@ -218,6 +218,54 @@ export function applyReasonMap(terms: TermRow[], map: ReasonMap): TermRow[] {
         : { ...t, category: cat, excluded: false },
     );
   }
+  return dedupeExits(out);
+}
+
+/** Exit records for one person this many days apart or closer count once. */
+export const DUPLICATE_EXIT_DAYS = 5;
+
+/**
+ * The termination feed sometimes holds two records for one exit (e.g.
+ * "Voluntary Advancement" and code "98" a day apart). Records for the same
+ * employee within 5 days of each other count as one exit: the one with a
+ * specific category (not Other) is kept, else the earliest.
+ */
+export function dedupeExits(terms: TermRow[]): TermRow[] {
+  const day = (iso: string) => Date.parse(`${iso}T00:00:00Z`) / 86_400_000;
+  const byId = new Map<string, TermRow[]>();
+  const out: TermRow[] = [];
+  for (const t of terms) {
+    if (!t.id) {
+      out.push(t);
+      continue;
+    }
+    const list = byId.get(t.id) ?? [];
+    list.push(t);
+    byId.set(t.id, list);
+  }
+  for (const list of byId.values()) {
+    if (list.length === 1) {
+      out.push(list[0]);
+      continue;
+    }
+    list.sort((x, y) => x.terminationDate.localeCompare(y.terminationDate));
+    let cluster: TermRow[] = [];
+    const flush = () => {
+      if (!cluster.length) return;
+      out.push(cluster.find((t) => t.category !== "Other") ?? cluster[0]);
+      cluster = [];
+    };
+    for (const t of list) {
+      if (
+        cluster.length &&
+        day(t.terminationDate) - day(cluster[0].terminationDate) >
+          DUPLICATE_EXIT_DAYS
+      )
+        flush();
+      cluster.push(t);
+    }
+    flush();
+  }
   return out;
 }
 

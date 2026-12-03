@@ -925,7 +925,7 @@ export function DefinitionsView({ model }: { model: Model }) {
     ],
     [
       "Exits",
-      "Catalog_HR.Termination records with a real termination date (placeholder 1999 and far-future dates excluded, as is any reason set to Excluded — by default the “Wrong inactive date” and “Data change” corrections). The feed records the day after the last day worked; the last day worked is shown.",
+      "Catalog_HR.Termination records with a real termination date (placeholder 1999 and far-future dates excluded, as is any reason set to Excluded — by default the “Wrong inactive date” and “Data change” corrections). Several records for the same employee within 5 days count as one exit; the record with a specific reason is kept. The feed records the day after the last day worked; the last day worked is shown.",
     ],
     [
       "Voluntary / Involuntary / Retirement",
