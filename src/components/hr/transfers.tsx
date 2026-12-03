@@ -76,6 +76,8 @@ export interface TransferRow {
   to: string;
   hire: string;
   exit: string;
+  /** Same person with several hire or exit records in the period. */
+  dupes: string;
   flagged: boolean;
 }
 
@@ -190,7 +192,13 @@ export function reconcileTransfers(
             `${formatDate(t.terminationDate)} · ${GROUP_SHORT[t.group]} · ${t.reason}`,
         )
         .join("; "),
-      flagged: DOUBLE_COUNT.has(type),
+      dupes: [
+        hs.length > 1 ? `${hs.length} hire records` : "",
+        ts.length > 1 ? `${ts.length} exit records` : "",
+      ]
+        .filter(Boolean)
+        .join(", "),
+      flagged: DOUBLE_COUNT.has(type) || hs.length > 1 || ts.length > 1,
     });
   }
   return out;
@@ -213,7 +221,7 @@ const columns: Column<TransferRow>[] = [
   {
     key: "type",
     label: "What happened",
-    value: (r) => r.type,
+    value: (r) => (r.dupes ? `${r.type} · ${r.dupes}` : r.type),
     render: (r) => (
       <span
         className={
@@ -223,6 +231,7 @@ const columns: Column<TransferRow>[] = [
         }
       >
         {r.type}
+        {r.dupes && ` · ${r.dupes}`}
       </span>
     ),
   },
@@ -301,6 +310,7 @@ export function TransfersDetail({
     };
   }).filter((x) => x.people);
   const flagged = rows.filter((r) => r.flagged).length;
+  const dupes = rows.filter((r) => r.dupes).length;
   const signed = (n: number) => (n > 0 ? `+${fmtInt(n)}` : fmtInt(n));
 
   return (
@@ -347,8 +357,8 @@ export function TransfersDetail({
             {fmtInt(flagged)}
           </div>
           <div className="text-xs text-secondary-foreground">
-            Counted as a hire while already employed, or as an exit while still
-            employed
+            Hired while already employed, exited while still employed, or
+            several hire/exit records for one person ({fmtInt(dupes)})
           </div>
         </div>
       </div>
