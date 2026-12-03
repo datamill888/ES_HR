@@ -8,6 +8,7 @@ import {
   segmentOf,
   divisionOf,
   classGroupOf,
+  classCodeOf,
   type EmployeeRow,
   type HireHistoryRow,
   type HireRow,
@@ -97,12 +98,14 @@ async function loadSnapshots(
     const core = Number(r.craft) === 0;
     const division = divisionOf(r.div);
     const classGroup = classGroupOf(r.cls);
-    const key = `${date}|${segment}|${core}|${division}|${classGroup}`;
+    const classCode = classCodeOf(r.cls);
+    const key = `${date}|${segment}|${core}|${division}|${classCode}`;
     const p = merged.get(key) ?? {
       date,
       segment,
       division,
       classGroup,
+      classCode,
       core,
       hc: 0,
     };
@@ -164,6 +167,7 @@ export async function loadRoster(
         segment: segmentOf(s(r.bu)),
         division: divisionOf(s(r.division)),
         classGroup: classGroupOf(s(r.employee_class)),
+        classCode: classCodeOf(s(r.employee_class)),
         core: Number(r.craft) === 0,
         hireDate: s(r.hire_date),
         age: Number.isFinite(age) ? age : null,
@@ -197,6 +201,7 @@ async function loadHires(request: Request): Promise<HireRow[]> {
       segment: segmentOf(s(r.bu)),
       division: divisionOf(s(r.division)),
       classGroup: classGroupOf(cls),
+      classCode: classCodeOf(cls),
       core: isCoreClass(cls),
       hireDate: s(r.hire_date),
     };
@@ -224,7 +229,6 @@ async function loadTerms(request: Request): Promise<TermRow[]> {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(recorded)) continue;
     const code = s(r.reason);
     const description = s(r.description) || code;
-    if (isDataCorrection(code)) continue;
     const cls = s(r.employee_class);
     out.push({
       id: s(r.id),
@@ -236,12 +240,16 @@ async function loadTerms(request: Request): Promise<TermRow[]> {
       segment: segmentOf(s(r.bu)),
       division: divisionOf(s(r.division)),
       classGroup: classGroupOf(cls),
+      classCode: classCodeOf(cls),
       core: isCoreClass(cls),
       hireDate: s(r.hire_date),
       // The feed records the day after the last day worked.
       terminationDate: previousDay(recorded),
       reason: description || "(No reason given)",
+      reasonCode: code || "(Blank)",
       category: categorize(code),
+      // Kept so users can re-categorize them; dropped by default.
+      excluded: isDataCorrection(code),
     });
   }
   return out;
@@ -289,7 +297,7 @@ function dropNoStarts(hires: HireRow[], terms: TermRow[]) {
   const day = (iso: string) => Date.parse(`${iso}T00:00:00Z`) / 86_400_000;
   const termsById = new Map<string, TermRow[]>();
   for (const t of terms) {
-    if (!t.id) continue;
+    if (!t.id || t.excluded) continue;
     const list = termsById.get(t.id) ?? [];
     list.push(t);
     termsById.set(t.id, list);

@@ -39,7 +39,8 @@
   height: 6px;
   background:
     linear-gradient(var(--es-blue), var(--es-blue)) top / 100% 2px no-repeat,
-    linear-gradient(var(--es-green), var(--es-green)) bottom / 100% 2px no-repeat;
+    linear-gradient(var(--es-green), var(--es-green)) bottom / 100% 2px
+      no-repeat;
 }
 
 .tabular {

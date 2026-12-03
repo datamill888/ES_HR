@@ -117,6 +117,35 @@ export function classGroupOf(v: string | null | undefined): ClassGroup {
   return CLASS_CODE_GROUP[code] ?? "Employee";
 }
 
+/**
+ * The employee class as the Terminations app filters it: the raw code.
+ * Headcount labels "C1-Craft-Union" / "S1A-Staff-NonUnion with Alumni" reduce
+ * to their code ("C1", "S1A") so one value filters headcount, hires and exits;
+ * labels without a code ("Employee - US", "Driver - Canada") stay as they are.
+ */
+export function classCodeOf(v: string | null | undefined): string {
+  const raw = (v ?? "").trim();
+  if (!raw || raw.toUpperCase() === "NULL") return BLANK_CLASS;
+  const m = /^([A-Za-z0-9]{1,4})-\S/.exec(raw);
+  return m ? m[1].toUpperCase() : raw;
+}
+export const BLANK_CLASS = "(Blank)";
+
+/** Descriptions for class codes, from Headcount's own class labels. */
+export const CLASS_CODE_LABEL: Record<string, string> = {
+  C1: "Craft – Union",
+  C2: "Craft – Non-union",
+  C3: "Craft – Temp",
+  C4: "Craft – Benefit eligible",
+  S1: "Staff – Non-union",
+  S1A: "Staff – Non-union with alumni",
+  S2: "Staff – Union",
+  S2A: "Staff – Union with alumni",
+  S3: "Staff – Temp",
+};
+export const classCodeName = (code: string) =>
+  CLASS_CODE_LABEL[code] ? `${code} · ${CLASS_CODE_LABEL[code]}` : code;
+
 // ---------------------------------------------------------------- grouping
 
 /** Charts can group by business-unit segment or by new HR division. */
@@ -162,6 +191,36 @@ export const CATEGORIES = [
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
 
+/** What a termination reason can be mapped to; "Excluded" = not a real exit. */
+export const REASON_CATEGORIES = [...CATEGORIES, "Excluded"] as const;
+export type ReasonCategory = (typeof REASON_CATEGORIES)[number];
+/** Reason code → category, as set by users (overrides the built-in rule). */
+export type ReasonMap = Record<string, ReasonCategory>;
+
+/** Built-in category of a termination reason code. */
+export function defaultReasonCategory(code: string): ReasonCategory {
+  return isDataCorrection(code) ? "Excluded" : categorize(code);
+}
+
+/**
+ * Applies the user-defined reason categories: re-categorizes each exit and
+ * drops the ones mapped to "Excluded". Without overrides, rows keep the
+ * built-in category and data corrections are dropped.
+ */
+export function applyReasonMap(terms: TermRow[], map: ReasonMap): TermRow[] {
+  const out: TermRow[] = [];
+  for (const t of terms) {
+    const cat = map[t.reasonCode] ?? (t.excluded ? "Excluded" : t.category);
+    if (cat === "Excluded") continue;
+    out.push(
+      cat === t.category && !t.excluded
+        ? t
+        : { ...t, category: cat, excluded: false },
+    );
+  }
+  return out;
+}
+
 export const CATEGORY_COLOR: Record<Category, string> = {
   Voluntary: "#0078AE",
   Involuntary: "#203864",
@@ -200,6 +259,8 @@ export interface EmployeeRow {
   segment: Segment;
   division: Division;
   classGroup: ClassGroup;
+  /** Raw class code ("C1", "FR", "Employee - US"); see classCodeOf. */
+  classCode: string;
   /** false for craft and union positions (excluded from "Core workforce"). */
   core: boolean;
   hireDate: string; // YYYY-MM-DD or ""
@@ -217,6 +278,8 @@ export interface HireRow {
   segment: Segment;
   division: Division;
   classGroup: ClassGroup;
+  /** Raw class code ("C1", "FR", "Employee - US"); see classCodeOf. */
+  classCode: string;
   core: boolean;
   hireDate: string;
 }
@@ -231,11 +294,18 @@ export interface TermRow {
   segment: Segment;
   division: Division;
   classGroup: ClassGroup;
+  /** Raw class code ("C1", "FR", "Employee - US"); see classCodeOf. */
+  classCode: string;
   core: boolean;
   hireDate: string;
   terminationDate: string;
+  /** TermDescription (falls back to the code). */
   reason: string;
+  /** Term_Reason as recorded; reason categories are mapped from it. */
+  reasonCode: string;
   category: Category;
+  /** Data-correction rows (not real exits) unless re-categorized. */
+  excluded?: boolean;
 }
 
 export interface SnapshotPoint {
@@ -243,6 +313,7 @@ export interface SnapshotPoint {
   segment: Segment;
   division: Division;
   classGroup: ClassGroup;
+  classCode: string;
   core: boolean;
   hc: number;
 }

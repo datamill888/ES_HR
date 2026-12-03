@@ -25,3 +25,18 @@ export const boardUpdateRevisions = pgTable("board_update_revisions", {
   /** BoardUpdateContent (see src/lib/hr/board-update.ts). */
   content: jsonb("content").notNull(),
 });
+
+/**
+ * How each termination reason code counts: Voluntary, Involuntary,
+ * Retirement, Other, or Excluded (not a real exit). Only codes someone has
+ * re-categorized are stored; every other code keeps the built-in rule. This
+ * drives voluntary turnover everywhere in the app and the board pack.
+ */
+export const termReasonCategories = pgTable("term_reason_categories", {
+  reasonCode: text("reason_code").primaryKey(),
+  category: text("category").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .default(sql`now()`),
+  updatedBy: text("updated_by").notNull(),
+});

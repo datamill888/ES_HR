@@ -23,6 +23,7 @@ import {
 import { DrillContext, type DrillSpec } from "./drill-context";
 import { fmtInt } from "./format";
 import { DataTable } from "./tables";
+import { TransfersDetail } from "./transfers";
 import { hireColumns, rosterColumns, termColumns } from "./views";
 
 function Chip({
@@ -55,7 +56,7 @@ function countTop<T>(rows: T[], key: (r: T) => string, n = 6) {
 }
 
 function Summary({ spec, model }: { spec: DrillSpec; model: Model }) {
-  if (spec.kind === "note") return null;
+  if (spec.kind === "note" || spec.kind === "transfers") return null;
   const rows = spec.rows as { group: GroupKey }[];
   const groups = countTop(rows, (r) => r.group, 10);
   const sections: { title: string; chips: ReactNode[] }[] = [];
@@ -133,6 +134,8 @@ function Body({
         m.set(t.id, t.terminationDate);
     return m;
   }, [allTerms]);
+  if (spec.kind === "transfers")
+    return <TransfersDetail model={model} group={spec.group} />;
   if (spec.kind === "note")
     return (
       <p className="px-6 py-5 text-sm leading-relaxed text-secondary-foreground">
@@ -222,7 +225,10 @@ export function DrillProvider({
     };
   }, [spec, close]);
 
-  const count = spec && spec.kind !== "note" ? spec.rows.length : null;
+  const count =
+    spec && spec.kind !== "note" && spec.kind !== "transfers"
+      ? spec.rows.length
+      : null;
   const noun =
     spec?.kind === "employees"
       ? "employees"

@@ -5,6 +5,7 @@ import {
   SEGMENTS,
   TENURE_BANDS,
   ageBand,
+  classCodeName,
   tenureBand,
   yearsBetween,
   type Category,
@@ -27,6 +28,8 @@ export interface Filters {
   year: number;
   divisions?: Division[]; // empty = all
   classes?: ClassGroup[]; // empty = all
+  /** Raw employee class codes (C1, S1, FR, "Employee - US"…); empty = all. */
+  classCodes?: string[];
   /** How charts and tables group: business-unit segment (default) or division. */
   groupBy?: GroupBy;
 }
@@ -53,7 +56,20 @@ export interface BridgeRow {
   end: number;
 }
 
+/** The fields every row carries that the filters test. */
+export interface ScopeKeys {
+  segment: Segment;
+  core: boolean;
+  division: Division;
+  classGroup: ClassGroup;
+  classCode: string;
+}
+
 export interface Model {
+  /** True when a row passes the current filters. */
+  inScope: (r: ScopeKeys) => boolean;
+  /** The chart group a row falls in for the current view. */
+  groupOf: (r: { segment: Segment; division: Division }) => GroupKey;
   asOf: string | null;
   year: number;
   periodStart: string;
@@ -224,16 +240,13 @@ export function buildModel(p: HrPayload, f: Filters): Model {
   );
   const divSet = f.divisions?.length ? new Set(f.divisions) : null;
   const clsSet = f.classes?.length ? new Set(f.classes) : null;
-  const inScope = (r: {
-    segment: Segment;
-    core: boolean;
-    division: Division;
-    classGroup: ClassGroup;
-  }) =>
+  const codeSet = f.classCodes?.length ? new Set(f.classCodes) : null;
+  const inScope = (r: ScopeKeys) =>
     segSet.has(r.segment) &&
     (f.scope === "all" || r.core) &&
     (!divSet || divSet.has(r.division)) &&
-    (!clsSet || clsSet.has(r.classGroup));
+    (!clsSet || clsSet.has(r.classGroup)) &&
+    (!codeSet || codeSet.has(r.classCode));
   const groupBy: GroupBy = f.groupBy ?? "segment";
   const keyOf = (r: { segment: Segment; division: Division }): GroupKey =>
     groupBy === "division" ? r.division : r.segment;
@@ -493,6 +506,8 @@ export function buildModel(p: HrPayload, f: Filters): Model {
     .reduce((a, s) => a + s.hc, 0);
 
   return {
+    inScope,
+    groupOf: keyOf,
     asOf,
     year: f.year,
     periodStart,
@@ -545,7 +560,7 @@ export function buildModel(p: HrPayload, f: Filters): Model {
     breakdown: {
       department: countBy(roster, (r) => r.department, 12),
       location: countBy(roster, (r) => r.location, 12),
-      employeeClass: countBy(roster, (r) => r.employeeClass),
+      employeeClass: countBy(roster, (r) => classCodeName(r.classCode)),
       division: countBy(roster, (r) => r.division),
       classGroup: countBy(roster, (r) => r.classGroup),
       employmentType: countBy(roster, (r) => r.employmentType),

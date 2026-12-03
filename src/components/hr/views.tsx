@@ -6,6 +6,7 @@ import {
   AGE_BANDS,
   CATEGORY_COLOR,
   GROUP_BY_LABEL,
+  classCodeName,
   GROUP_COLOR,
   GROUP_LABEL,
   GROUP_SHORT,
@@ -38,6 +39,7 @@ import { fmt1, fmtDelta, fmtInt, fmtPct, fmtShare } from "./format";
 import { DataTable, SegmentScorecard, type Column } from "./tables";
 import { BoardUpdatePanel } from "./board-update";
 import { BarList, Kpi, Panel, SegmentDot } from "./ui";
+import { DefineTurnoverButton } from "./reason-categories";
 
 const periodLabel = (m: Model) =>
   m.periodEnd.startsWith(String(m.year)) && m.periodEnd < `${m.year}-12-31`
@@ -260,6 +262,7 @@ export function ExecutiveView({
         <Panel
           title="Voluntary turnover %"
           subtitle="Board-reported history with live annualized rate from Catalog_HR"
+          actions={<DefineTurnoverButton />}
         >
           <TurnoverTrend model={model} />
         </Panel>
@@ -443,7 +446,7 @@ export function WorkforceView({ model }: { model: Model }) {
         </Panel>
         <Panel
           title="Headcount by employee class"
-          subtitle="Grouped classes · use the Class filter to focus"
+          subtitle="Grouped classes · use the Class group or Employee class filter to focus"
         >
           <BarList
             onPick={(n) =>
@@ -514,7 +517,9 @@ export function WorkforceView({ model }: { model: Model }) {
           />
           <div className="my-4 border-t border-separator" />
           <BarList
-            onPick={(n) => dr.employees(n, (r) => r.employeeClass === n)}
+            onPick={(n) =>
+              dr.employees(n, (r) => classCodeName(r.classCode) === n)
+            }
             items={model.breakdown.employeeClass.slice(0, 8)}
             color="#7030A0"
             total={k.headcount}
@@ -850,6 +855,7 @@ export function AttritionView({ model }: { model: Model }) {
         <Panel
           title="Voluntary turnover %"
           subtitle="Board-reported history with live annualized rate"
+          actions={<DefineTurnoverButton />}
         >
           <TurnoverTrend model={model} />
         </Panel>
@@ -863,7 +869,7 @@ export function AttritionView({ model }: { model: Model }) {
         <Panel title="Tenure at exit" subtitle="Years from hire to last day">
           <TenureAtExit model={model} />
         </Panel>
-        <Panel title="Top exit reasons">
+        <Panel title="Top exit reasons" actions={<DefineTurnoverButton />}>
           <BarList
             onPick={(n) => dr.exits(n, (t) => t.reason === n)}
             items={model.breakdown.termReason.slice(0, 10)}
@@ -919,11 +925,22 @@ export function DefinitionsView({ model }: { model: Model }) {
     ],
     [
       "Exits",
-      "Catalog_HR.Termination records with a real termination date (placeholder 1999 and far-future dates excluded, as are “Wrong inactive date” and “Data change” corrections). The feed records the day after the last day worked; the last day worked is shown.",
+      "Catalog_HR.Termination records with a real termination date (placeholder 1999 and far-future dates excluded, as is any reason set to Excluded — by default the “Wrong inactive date” and “Data change” corrections). The feed records the day after the last day worked; the last day worked is shown.",
     ],
     [
       "Voluntary / Involuntary / Retirement",
-      "Derived from the termination reason code (e.g. “Vol Term – …”, VPERS, VA → Voluntary; “Invol Term – …”, RIF, IPER → Involuntary; reasons mentioning retirement → Retirement; deceased and unknown codes → Other).",
+      <>
+        Set per termination reason code with{" "}
+        <b className="text-es-ink">Define turnover by reason</b> (saved for
+        everyone, with who changed what). Codes nobody has set use the built-in
+        rule: “Vol Term – …”, VPERS, VA → Voluntary; “Invol Term – …”, RIF, IPER
+        → Involuntary; reasons mentioning retirement → Retirement; deceased and
+        unknown codes → Other. <DefineTurnoverButton className="mt-2" />
+      </>,
+    ],
+    [
+      "Employee class",
+      "Filter by the raw class code, as in the Terminations app: hires and exits carry the code (C1, S1, FR…); Headcount labels such as “C1-Craft-Union” are reduced to their code, and labels without one (“Employee - US”, “Driver - Canada”) are kept as they are. Class group rolls these codes up into craft/staff/union groups.",
     ],
     [
       "Voluntary turnover %",
@@ -935,7 +952,7 @@ export function DefinitionsView({ model }: { model: Model }) {
     ],
     [
       "Transfers & reclass",
-      "Current headcount − opening headcount − hires + exits for each segment: internal moves between divisions (e.g. the early-2026 division realignment) and record corrections.",
+      "Current headcount − opening headcount − hires + exits for each segment: internal moves between divisions (e.g. the early-2026 division realignment) and record corrections. Click the bar to list each person behind it — comparing the opening and closing rosters — with any hire or exit they are also counted in, so double counts stand out.",
     ],
     [
       "Retirement-eligible",

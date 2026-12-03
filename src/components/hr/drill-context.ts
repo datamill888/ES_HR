@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 
 import type { GEmployee, GHire, GTerm, Model } from "@/lib/hr/model";
-import { formatDate } from "@/lib/hr/shared";
+import { formatDate, type GroupKey } from "@/lib/hr/shared";
 
 /** What a chart click opens: the records behind the number. */
 export type DrillSpec = { title: string; subtitle?: string } & (
@@ -9,6 +9,7 @@ export type DrillSpec = { title: string; subtitle?: string } & (
   | { kind: "hires"; rows: GHire[] }
   | { kind: "exits"; rows: GTerm[] }
   | { kind: "note"; text: string }
+  | { kind: "transfers"; group: GroupKey | null }
 );
 
 export const DrillContext = createContext<((d: DrillSpec) => void) | null>(

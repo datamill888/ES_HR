@@ -175,9 +175,10 @@ export function HeadcountBridge({ model }: { model: Model }) {
       });
     else
       drill({
-        kind: "note",
-        title: "Transfers & reclassifications",
-        text: `Net ${fmtSigned(other)}: the change in headcount not explained by hires and exits — people moving between ${model.groupBy === "division" ? "divisions" : "business units"}, class changes and record corrections between the ${formatDate(model.startDate)} and ${formatDate(model.endDate)} snapshots.`,
+        kind: "transfers",
+        group: g,
+        title: `Transfers & reclassifications · ${name}`,
+        subtitle: `Net ${fmtSigned(g ? (model.bridge.find((b) => b.segment === g)?.other ?? 0) : other)} · who changed between the ${formatDate(model.startDate)} and ${formatDate(model.endDate)} rosters, and whether they're also counted as a hire or exit`,
       });
   };
 

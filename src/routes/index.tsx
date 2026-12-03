@@ -28,10 +28,15 @@ import {
   type PackKind,
 } from "@/components/hr/export/context";
 import { DrillProvider } from "@/components/hr/drill";
+import {
+  ReasonCategoriesDialog,
+  ReasonEditorProvider,
+} from "@/components/hr/reason-categories";
 import { cx } from "@/components/hr/ui";
 import { normalizeContent } from "@/lib/hr/board-update";
 import { getBoardUpdate } from "@/lib/hr/board-update.functions";
 import { getHrData, getRosterAt } from "@/lib/hr/hr.functions";
+import { getReasonMap } from "@/lib/hr/reason-map.functions";
 import {
   asOfPayload,
   availableYears,
@@ -40,13 +45,18 @@ import {
   type Scope,
 } from "@/lib/hr/model";
 import {
+  BLANK_CLASS,
   CLASS_GROUPS,
+  CLASS_CODE_LABEL,
   DIVISIONS,
   SEGMENT_COLOR,
   SEGMENT_SHORT,
   SEGMENTS,
+  applyReasonMap,
+  classCodeName,
   formatDate,
   type ClassGroup,
+  type ReasonMap,
   type Division,
   type Segment,
 } from "@/lib/hr/shared";
@@ -69,6 +79,7 @@ const searchSchema = z.object({
   scope: z.enum(["core", "all"]).optional().catch(undefined),
   div: z.array(z.enum(DIVISIONS)).optional().catch(undefined),
   cls: z.array(z.enum(CLASS_GROUPS)).optional().catch(undefined),
+  ec: z.array(z.string().max(80)).max(80).optional().catch(undefined),
   by: z.enum(["segment", "division"]).optional().catch(undefined),
   year: z.number().int().min(2000).max(2100).optional().catch(undefined),
   asof: z
@@ -214,11 +225,15 @@ function MultiSelect<T extends string>({
   options,
   value,
   onChange,
+  optionLabel = (o) => o,
+  title,
 }: {
   label: string;
   options: readonly T[];
   value: T[];
   onChange: (v: T[]) => void;
+  optionLabel?: (o: T) => string;
+  title?: string;
 }) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
@@ -232,6 +247,7 @@ function MultiSelect<T extends string>({
     <div ref={ref} className="relative">
       <button
         type="button"
+        title={title}
         onClick={() => setOpen((o) => !o)}
         className={cx(
           "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium",
@@ -244,7 +260,7 @@ function MultiSelect<T extends string>({
         <ChevronDown className="size-3.5 opacity-70" />
       </button>
       {open && (
-        <div className="absolute right-0 z-40 mt-2 w-60 rounded-xl border border-border bg-white p-1.5 shadow-lg">
+        <div className="absolute right-0 z-40 mt-2 max-h-[70vh] w-72 overflow-y-auto rounded-xl border border-border bg-white p-1.5 shadow-lg">
           {options.map((o) => {
             const on = value.includes(o);
             return (
@@ -266,7 +282,7 @@ function MultiSelect<T extends string>({
                 >
                   {on && <Check className="size-3" />}
                 </span>
-                {o}
+                {optionLabel(o)}
               </button>
             );
           })}
@@ -363,6 +379,18 @@ function CommandCenter() {
     staleTime: 5 * 60_000,
   });
 
+  // How each termination reason counts (shared, editable). Until it loads the
+  // dashboard waits, so turnover never flashes the built-in figure.
+  const reasonQuery = useQuery({
+    queryKey: ["reason-map"],
+    queryFn: () => getReasonMap(),
+    staleTime: 60_000,
+  });
+  const reasonMap = useMemo<ReasonMap>(
+    () => reasonQuery.data?.map ?? {},
+    [reasonQuery.data],
+  );
+  const reasonReady = !reasonQuery.isPending;
   const raw = query.data;
   const latestDate = raw?.asOf ?? null;
   const firstDate = raw?.snapshots[0]?.date ?? null;
@@ -377,7 +405,8 @@ function CommandCenter() {
     enabled: !!snapDate,
     staleTime: 5 * 60_000,
   });
-  const data = useMemo(() => {
+  // `base` keeps every exit as loaded; `data` applies the reason categories.
+  const base = useMemo(() => {
     if (!raw) return undefined;
     if (!asOfReq) return raw;
     if (!snapDate) return asOfPayload(raw, asOfReq, []);
@@ -385,6 +414,18 @@ function CommandCenter() {
       ? asOfPayload(raw, asOfReq, rosterQuery.data)
       : undefined;
   }, [raw, asOfReq, snapDate, rosterQuery.data]);
+  const data = useMemo(
+    () =>
+      base && reasonReady
+        ? { ...base, terms: applyReasonMap(base.terms, reasonMap) }
+        : undefined,
+    [base, reasonReady, reasonMap],
+  );
+  const allTerms = useMemo(
+    () => (raw ? applyReasonMap(raw.terms, reasonMap) : []),
+    [raw, reasonMap],
+  );
+  const [reasonOpen, setReasonOpen] = useState(false);
   const years = useMemo(() => (data ? availableYears(data) : []), [data]);
   const tab: TabId = search.tab ?? "summary";
   const segments = useMemo(() => (search.seg ?? []) as Segment[], [search.seg]);
@@ -398,6 +439,20 @@ function CommandCenter() {
     () => (search.cls ?? []) as ClassGroup[],
     [search.cls],
   );
+  const classCodes = useMemo(() => search.ec ?? [], [search.ec]);
+  // Employee class codes present in the data (headcount, hires, exits).
+  const classCodeOptions = useMemo(() => {
+    if (!raw) return classCodes;
+    const set = new Set<string>(classCodes);
+    for (const r of raw.roster) set.add(r.classCode);
+    for (const h of raw.hires) set.add(h.classCode);
+    for (const t of raw.terms)
+      if (t.terminationDate >= "2025-01-01") set.add(t.classCode);
+    for (const p of raw.snapshots) set.add(p.classCode);
+    const rank = (c: string) =>
+      c === BLANK_CLASS ? 3 : CLASS_CODE_LABEL[c] ? 0 : /\s/.test(c) ? 2 : 1;
+    return [...set].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  }, [raw, classCodes]);
   const year =
     search.year && years.includes(search.year)
       ? search.year
@@ -412,14 +467,28 @@ function CommandCenter() {
             year,
             divisions,
             classes,
+            classCodes,
             groupBy,
           })
         : null,
-    [data, segments, scope, year, divisions, classes, groupBy],
+    [data, segments, scope, year, divisions, classes, classCodes, groupBy],
+  );
+  // Turnover under a candidate reason mapping, for the editor's preview.
+  const previewTurnover = useCallback(
+    (map: ReasonMap) => {
+      if (!base) return { vol: null, total: null };
+      const m = buildModel(
+        { ...base, terms: applyReasonMap(base.terms, map) },
+        { segments, scope, year, divisions, classes, classCodes, groupBy },
+      );
+      return { vol: m.kpi.volTurnover, total: m.kpi.totalTurnover };
+    },
+    [base, segments, scope, year, divisions, classes, classCodes, groupBy],
   );
   const viewLabel = [
     divisions.length ? `Division: ${divisions.join(", ")}` : "",
-    classes.length ? `Class: ${classes.join(", ")}` : "",
+    classes.length ? `Class group: ${classes.join(", ")}` : "",
+    classCodes.length ? `Employee class: ${classCodes.join(", ")}` : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -471,6 +540,7 @@ function CommandCenter() {
     segments.length > 0 ||
     divisions.length > 0 ||
     classes.length > 0 ||
+    classCodes.length > 0 ||
     !!asOfReq ||
     scope !== "all";
 
@@ -667,10 +737,18 @@ function CommandCenter() {
               onChange={(v) => set({ div: v.length ? v : undefined })}
             />
             <MultiSelect
-              label="Class"
+              label="Class group"
               options={CLASS_GROUPS}
               value={classes}
               onChange={(v) => set({ cls: v.length ? v : undefined })}
+            />
+            <MultiSelect
+              label="Employee class"
+              title="Employee class codes, as in the Terminations app (C1, S1, FR…)"
+              options={classCodeOptions}
+              value={classCodes}
+              optionLabel={classCodeName}
+              onChange={(v) => set({ ec: v.length ? v : undefined })}
             />
             {filtersActive && (
               <button
@@ -681,6 +759,7 @@ function CommandCenter() {
                     scope: undefined,
                     div: undefined,
                     cls: undefined,
+                    ec: undefined,
                     asof: undefined,
                   })
                 }
@@ -695,77 +774,91 @@ function CommandCenter() {
       </div>
 
       <BoardPackContext.Provider value={pack}>
-        <DrillProvider model={model} allTerms={raw?.terms ?? []}>
-          <main className="mx-auto px-6 py-6">
-            {/* Printed pages carry the active filters so a board PDF is self-describing. */}
-            {model && (
-              <div className="mb-4 hidden text-xs text-secondary-foreground print:block">
-                {TABS.find((t) => t.id === tab)?.label} ·{" "}
-                {segments.length
-                  ? segments.map((s) => SEGMENT_SHORT[s]).join(", ")
-                  : "All segments"}{" "}
-                · {scope === "core" ? "Excl. craft & union" : "All employees"} ·{" "}
-                {year}
-                {viewLabel ? ` · ${viewLabel}` : ""}
-              </div>
-            )}
-            {asOfReq && data && (
-              <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-es-blue/30 bg-es-blue/5 px-4 py-2.5 text-sm">
-                <span className="font-semibold text-es-blue">
-                  Viewing as of {formatDate(asOfReq)}
-                </span>
-                <span className="text-secondary-foreground">
-                  Hires and exits through {formatDate(asOfReq)}; headcount and
-                  roster from the {formatDate(snapDate)} snapshot.
-                </span>
-                <button
-                  type="button"
-                  onClick={() => set({ asof: undefined, year: undefined })}
-                  className="ml-auto text-xs font-medium text-es-blue hover:underline"
-                >
-                  Back to latest ({formatDate(latestDate)})
-                </button>
-              </div>
-            )}
-            {query.isError || rosterQuery.isError ? (
-              <div className="flex items-start gap-3 rounded-xl border border-[#ffccc7] bg-[#fff5f5] p-5 text-sm">
-                <AlertCircle className="mt-0.5 size-5 shrink-0 text-[#b4232c]" />
-                <div>
-                  <div className="font-semibold text-es-ink">
-                    HR data didn't load
-                  </div>
-                  <p className="mt-1 text-secondary-foreground">
-                    {((query.error ?? rosterQuery.error) as Error)?.message ??
-                      "Unknown error"}
-                  </p>
+        <ReasonEditorProvider
+          onOpen={() => setReasonOpen(true)}
+          dialog={
+            <ReasonCategoriesDialog
+              open={reasonOpen}
+              onClose={() => setReasonOpen(false)}
+              terms={base?.terms ?? []}
+              state={reasonQuery.data}
+              year={year}
+              preview={previewTurnover}
+            />
+          }
+        >
+          <DrillProvider model={model} allTerms={allTerms}>
+            <main className="mx-auto px-6 py-6">
+              {/* Printed pages carry the active filters so a board PDF is self-describing. */}
+              {model && (
+                <div className="mb-4 hidden text-xs text-secondary-foreground print:block">
+                  {TABS.find((t) => t.id === tab)?.label} ·{" "}
+                  {segments.length
+                    ? segments.map((s) => SEGMENT_SHORT[s]).join(", ")
+                    : "All segments"}{" "}
+                  · {scope === "core" ? "Excl. craft & union" : "All employees"}{" "}
+                  · {year}
+                  {viewLabel ? ` · ${viewLabel}` : ""}
+                </div>
+              )}
+              {asOfReq && data && (
+                <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-es-blue/30 bg-es-blue/5 px-4 py-2.5 text-sm">
+                  <span className="font-semibold text-es-blue">
+                    Viewing as of {formatDate(asOfReq)}
+                  </span>
+                  <span className="text-secondary-foreground">
+                    Hires and exits through {formatDate(asOfReq)}; headcount and
+                    roster from the {formatDate(snapDate)} snapshot.
+                  </span>
                   <button
                     type="button"
-                    onClick={() => void query.refetch()}
-                    className="mt-3 rounded-lg bg-es-blue px-3 py-1.5 font-medium text-white"
+                    onClick={() => set({ asof: undefined, year: undefined })}
+                    className="ml-auto text-xs font-medium text-es-blue hover:underline"
                   >
-                    Try again
+                    Back to latest ({formatDate(latestDate)})
                   </button>
                 </div>
-              </div>
-            ) : !model || !data ? (
-              <Skeleton />
-            ) : tab === "workforce" ? (
-              <WorkforceView model={model} />
-            ) : tab === "hiring" ? (
-              <HiringView
-                model={model}
-                history={data.hireHistory}
-                allTerms={data.terms}
-              />
-            ) : tab === "attrition" ? (
-              <AttritionView model={model} />
-            ) : tab === "definitions" ? (
-              <DefinitionsView model={model} />
-            ) : (
-              <ExecutiveView model={model} history={data.hireHistory} />
-            )}
-          </main>
-        </DrillProvider>
+              )}
+              {query.isError || rosterQuery.isError ? (
+                <div className="flex items-start gap-3 rounded-xl border border-[#ffccc7] bg-[#fff5f5] p-5 text-sm">
+                  <AlertCircle className="mt-0.5 size-5 shrink-0 text-[#b4232c]" />
+                  <div>
+                    <div className="font-semibold text-es-ink">
+                      HR data didn't load
+                    </div>
+                    <p className="mt-1 text-secondary-foreground">
+                      {((query.error ?? rosterQuery.error) as Error)?.message ??
+                        "Unknown error"}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void query.refetch()}
+                      className="mt-3 rounded-lg bg-es-blue px-3 py-1.5 font-medium text-white"
+                    >
+                      Try again
+                    </button>
+                  </div>
+                </div>
+              ) : !model || !data ? (
+                <Skeleton />
+              ) : tab === "workforce" ? (
+                <WorkforceView model={model} />
+              ) : tab === "hiring" ? (
+                <HiringView
+                  model={model}
+                  history={data.hireHistory}
+                  allTerms={data.terms}
+                />
+              ) : tab === "attrition" ? (
+                <AttritionView model={model} />
+              ) : tab === "definitions" ? (
+                <DefinitionsView model={model} />
+              ) : (
+                <ExecutiveView model={model} history={data.hireHistory} />
+              )}
+            </main>
+          </DrillProvider>
+        </ReasonEditorProvider>
       </BoardPackContext.Provider>
 
       <footer className="mx-auto flex flex-wrap items-center justify-between gap-2 px-6 pb-8 text-[11px] uppercase tracking-[0.12em] text-secondary-foreground">
