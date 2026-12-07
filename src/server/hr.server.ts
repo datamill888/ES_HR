@@ -66,7 +66,9 @@ const HC_OPTIONAL = [
 ] as const;
 
 const CRAFT_CODES = new Set(["C1", "C2", "C3", "C4", "UN", "S2"]);
-const isCoreClass = (cls: string) => !CRAFT_CODES.has(cls.trim().toUpperCase());
+// Codes ("C1") and Headcount-style labels ("C1-Craft-Union") both work.
+const isCoreClass = (cls: string) =>
+  !CRAFT_CODES.has(classCodeOf(cls).toUpperCase());
 
 const s = (v: unknown) => (v == null ? "" : String(v).trim());
 const fullName = (...parts: unknown[]) =>
