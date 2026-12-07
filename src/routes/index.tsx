@@ -875,6 +875,20 @@ function CommandCenter() {
                   </button>
                 </div>
               )}
+              {!!raw?.warnings?.length && (
+                <div className="mb-4 flex items-start gap-3 rounded-xl border border-[#f5d08a] bg-[#fff8e6] px-4 py-2.5 text-sm">
+                  <AlertCircle className="mt-0.5 size-4 shrink-0 text-[#b7791f]" />
+                  <div>
+                    <span className="font-semibold text-es-ink">
+                      Catalog_HR changed:{" "}
+                    </span>
+                    <span className="text-secondary-foreground">
+                      {raw.warnings.join(" ")} Figures that depend on it may be
+                      incomplete until the column is restored.
+                    </span>
+                  </div>
+                </div>
+              )}
               {query.isError || rosterQuery.isError ? (
                 <div className="flex items-start gap-3 rounded-xl border border-[#ffccc7] bg-[#fff5f5] p-5 text-sm">
                   <AlertCircle className="mt-0.5 size-5 shrink-0 text-[#b4232c]" />

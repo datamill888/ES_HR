@@ -44,19 +44,79 @@ const HC_SCOPE = `TRIM(COALESCE("businessUnit", '')) <> ''
 
 // Craft and union classes, excluded only by the optional "Excl. craft &
 // union" view (the board deck's "craft positions not shown").
-const HC_CLASS = `UPPER(COALESCE("Employee_Class", ''))`;
-const HC_CRAFT = `(
-  ${HC_CLASS} LIKE '%CRAFT%'
-  OR (${HC_CLASS} LIKE '%UNION%' AND ${HC_CLASS} NOT LIKE '%NONUNION%' AND ${HC_CLASS} NOT LIKE '%NON-UNION%')
+const hcCraft = (col: Col) => {
+  const cls = `UPPER(COALESCE(${col("Employee_Class")}, ''))`;
+  return `(
+  ${cls} LIKE '%CRAFT%'
+  OR (${cls} LIKE '%UNION%' AND ${cls} NOT LIKE '%NONUNION%' AND ${cls} NOT LIKE '%NON-UNION%')
 )`;
+};
 
 /** Hire/termination class codes for craft (C1–C4) and union (UN, S2) positions. */
+/** Headcount columns the app can live without. */
+const HC_OPTIONAL = [
+  "NewHRDivision",
+  "Employee_Class",
+  "label_localized",
+  "Location",
+  "Department",
+  "Country",
+  "Display_Name",
+  "Isprimaryassignment",
+] as const;
+
 const CRAFT_CODES = new Set(["C1", "C2", "C3", "C4", "UN", "S2"]);
 const isCoreClass = (cls: string) => !CRAFT_CODES.has(cls.trim().toUpperCase());
 
 const s = (v: unknown) => (v == null ? "" : String(v).trim());
 const fullName = (...parts: unknown[]) =>
   parts.map(s).filter(Boolean).join(" ") || "—";
+/** Quotes a column, or gives NULL when the view no longer has it. */
+type Col = (name: string) => string;
+
+/**
+ * Runs a query whose descriptive columns may have been removed from the
+ * business view (someone editing Catalog_HR). When the engine reports
+ * "No field named X" for one of `optional`, that column is read as NULL and
+ * the query retried, and a warning is recorded — the app keeps working
+ * instead of failing to load. Any other error, or a missing required
+ * column, still throws.
+ */
+async function tolerantQuery<T extends Record<string, unknown>>(
+  request: Request,
+  view: string,
+  optional: readonly string[],
+  build: (col: Col) => string,
+  warnings: string[],
+  params?: unknown[],
+): Promise<T[]> {
+  const missing = new Set<string>();
+  const col: Col = (name) =>
+    missing.has(name) ? "CAST(NULL AS VARCHAR)" : `"${name}"`;
+  for (;;) {
+    try {
+      const rows = await sqlQuery<T>(request, build(col), params);
+      for (const m of missing)
+        warnings.push(`${view} no longer has the column “${m}”.`);
+      return rows;
+    } catch (e) {
+      const msg = String((e as Error)?.message ?? e);
+      const field = /No field named ([\w"]+(?:\.[\w"]+)*)/i
+        .exec(msg)?.[1]
+        .replace(/"/g, "")
+        .split(".")
+        .pop()
+        ?.toLowerCase();
+      const hit = optional.find(
+        (o) => o.toLowerCase() === field && !missing.has(o),
+      );
+      if (!hit) throw e;
+      console.warn(`${view}: column ${hit} missing; reading it as NULL`);
+      missing.add(hit);
+    }
+  }
+}
+
 const previousDay = (iso: string) => {
   const d = new Date(`${iso}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() - 1);
@@ -65,8 +125,9 @@ const previousDay = (iso: string) => {
 
 async function loadSnapshots(
   request: Request,
+  warnings: string[],
 ): Promise<{ asOf: string | null; points: SnapshotPoint[] }> {
-  const rows = await sqlQuery<{
+  const rows = await tolerantQuery<{
     d: string;
     bu: string | null;
     craft: number;
@@ -76,22 +137,26 @@ async function loadSnapshots(
     hc: number;
   }>(
     request,
-    // Each person counts once per snapshot, even with several assignments
-    // in different business units.
-    `SELECT d, bu, craft, div, cls, et, COUNT(*)::float8 AS hc
+    "Catalog_HR.Headcount",
+    HC_OPTIONAL,
+    (col) =>
+      // Each person counts once per snapshot, even with several assignments
+      // in different business units.
+      `SELECT d, bu, craft, div, cls, et, COUNT(*)::float8 AS hc
      FROM (
        SELECT CAST("Snp_Date" AS VARCHAR) AS d,
               "Employee_Id" AS id,
               MIN("businessUnit") AS bu,
-              MIN("NewHRDivision") AS div,
-              MIN("Employee_Class") AS cls,
-              MIN("label_localized") AS et,
-              MAX(CASE WHEN ${HC_CRAFT} THEN 1 ELSE 0 END) AS craft
+              MIN(${col("NewHRDivision")}) AS div,
+              MIN(${col("Employee_Class")}) AS cls,
+              MIN(${col("label_localized")}) AS et,
+              MAX(CASE WHEN ${hcCraft(col)} THEN 1 ELSE 0 END) AS craft
        FROM ${HEADCOUNT}
        WHERE "Snp_Date" IS NOT NULL AND ${HC_SCOPE}
        GROUP BY 1, 2
      ) e
      GROUP BY 1, 2, 3, 4, 5, 6`,
+    warnings,
   );
   const merged = new Map<string, SnapshotPoint>();
   let asOf: string | null = null;
@@ -127,25 +192,30 @@ async function loadSnapshots(
 export async function loadRoster(
   request: Request,
   asOf: string,
+  warnings: string[] = [],
 ): Promise<EmployeeRow[]> {
-  const rows = await sqlQuery<Record<string, unknown>>(
+  const rows = await tolerantQuery<Record<string, unknown>>(
     request,
-    `SELECT CAST("Employee_Id" AS VARCHAR) AS id,
-            "Display_Name" AS name,
+    "Catalog_HR.Headcount",
+    HC_OPTIONAL,
+    (col) =>
+      `SELECT CAST("Employee_Id" AS VARCHAR) AS id,
+            ${col("Display_Name")} AS name,
             "Jobcode" AS title,
-            "Department" AS department,
-            "Location" AS location,
-            "Country" AS country,
-            "Employee_Class" AS employee_class,
-            "label_localized" AS employment_type,
+            ${col("Department")} AS department,
+            ${col("Location")} AS location,
+            ${col("Country")} AS country,
+            ${col("Employee_Class")} AS employee_class,
+            ${col("label_localized")} AS employment_type,
             "businessUnit" AS bu,
-            "NewHRDivision" AS division,
-            CAST("Isprimaryassignment" AS VARCHAR) AS is_primary,
+            ${col("NewHRDivision")} AS division,
+            CAST(${col("Isprimaryassignment")} AS VARCHAR) AS is_primary,
             to_char("Hiredate", 'YYYY-MM-DD') AS hire_date,
             FLOOR(("Snp_Date" - CAST("Dateofbirth" AS DATE)) / 365.25)::float8 AS age,
-            CASE WHEN ${HC_CRAFT} THEN 1 ELSE 0 END AS craft
+            CASE WHEN ${hcCraft(col)} THEN 1 ELSE 0 END AS craft
      FROM ${HEADCOUNT}
      WHERE "Snp_Date" = CAST($1 AS DATE) AND ${HC_SCOPE}`,
+    warnings,
     [asOf],
   );
   // One row per person: prefer their primary assignment.
@@ -186,32 +256,55 @@ export async function loadRoster(
  * Employment type per employee, from their most recent headcount snapshot
  * (the termination and hire feeds don't carry it).
  */
-async function loadTypes(request: Request): Promise<Map<string, string>> {
-  const rows = await sqlQuery<{ id: string; t: string | null }>(
+async function loadTypes(
+  request: Request,
+): Promise<Map<string, { type: string; cls: string }>> {
+  // Also returns the class, used when a hire or exit record has none.
+  const rows = await sqlQuery<{
+    id: string;
+    t: string | null;
+    c: string | null;
+  }>(
     request,
-    `SELECT CAST(h."Employee_Id" AS VARCHAR) AS id, MIN(h."label_localized") AS t
+    `SELECT CAST(h."Employee_Id" AS VARCHAR) AS id,
+            MIN(h."label_localized") AS t, MIN(h."Employee_Class") AS c
      FROM ${HEADCOUNT} h
      JOIN (SELECT "Employee_Id" AS eid, MAX("Snp_Date") AS d
            FROM ${HEADCOUNT}
-           WHERE "label_localized" IS NOT NULL
            GROUP BY 1) m
        ON m.eid = h."Employee_Id" AND m.d = h."Snp_Date"
-     WHERE h."label_localized" IS NOT NULL
      GROUP BY 1`,
   );
-  return new Map(rows.map((r) => [s(r.id), s(r.t)]));
+  return new Map(rows.map((r) => [s(r.id), { type: s(r.t), cls: s(r.c) }]));
 }
 
-async function loadHires(request: Request): Promise<HireRow[]> {
-  const rows = await sqlQuery<Record<string, unknown>>(
+async function loadHires(
+  request: Request,
+  warnings: string[],
+): Promise<HireRow[]> {
+  const rows = await tolerantQuery<Record<string, unknown>>(
     request,
-    `SELECT "EmployeeID" AS id, "FirstName" AS first_name, "LastName" AS last_name,
-            "Jobtitle" AS title, "Department" AS department, "Location" AS location,
-            "EmploymentClass" AS employee_class, "BusinessUnit" AS bu,
-            "NewDivsion" AS division,
+    "Catalog_HR.NewHireCombined",
+    [
+      "FirstName",
+      "LastName",
+      "Jobtitle",
+      "Department",
+      "Location",
+      "EmploymentClass",
+      "BusinessUnit",
+      "NewDivsion",
+    ],
+    (col) =>
+      `SELECT "EmployeeID" AS id, ${col("FirstName")} AS first_name,
+            ${col("LastName")} AS last_name, ${col("Jobtitle")} AS title,
+            ${col("Department")} AS department, ${col("Location")} AS location,
+            ${col("EmploymentClass")} AS employee_class,
+            ${col("BusinessUnit")} AS bu, ${col("NewDivsion")} AS division,
             to_char("Hiredate", 'YYYY-MM-DD') AS hire_date
      FROM ${HIRES}
      WHERE "Hiredate" IS NOT NULL`,
+    warnings,
   );
   return rows.map((r) => {
     const cls = s(r.employee_class);
@@ -234,20 +327,37 @@ async function loadHires(request: Request): Promise<HireRow[]> {
   });
 }
 
-async function loadTerms(request: Request): Promise<TermRow[]> {
+async function loadTerms(
+  request: Request,
+  warnings: string[],
+): Promise<TermRow[]> {
   // Placeholder dates (1999-01-01 history rows and far-future sentinels) are
   // not real exits, so only 2000–2099 dates are read.
-  const rows = await sqlQuery<Record<string, unknown>>(
+  const rows = await tolerantQuery<Record<string, unknown>>(
     request,
-    `SELECT "EmpemploymentPersonidexternal" AS id, "FirstName" AS first_name,
-            "LastName" AS last_name, "Jobtitle" AS title, "Department" AS department,
-            "EmploymentClass" AS employee_class, "BusinessUnit" AS bu,
-            "NewDivision" AS division,
+    "Catalog_HR.Termination",
+    [
+      "FirstName",
+      "LastName",
+      "Jobtitle",
+      "Department",
+      "EmploymentClass",
+      "BusinessUnit",
+      "NewDivision",
+      "TermDescription",
+    ],
+    (col) =>
+      `SELECT "EmpemploymentPersonidexternal" AS id, ${col("FirstName")} AS first_name,
+            ${col("LastName")} AS last_name, ${col("Jobtitle")} AS title,
+            ${col("Department")} AS department,
+            ${col("EmploymentClass")} AS employee_class,
+            ${col("BusinessUnit")} AS bu, ${col("NewDivision")} AS division,
             to_char("Hiredate", 'YYYY-MM-DD') AS hire_date,
             to_char("Terminationdate", 'YYYY-MM-DD') AS term_date,
-            "Term_Reason" AS reason, "TermDescription" AS description
+            "Term_Reason" AS reason, ${col("TermDescription")} AS description
      FROM ${TERMS}
      WHERE "Terminationdate" >= DATE '2000-01-01' AND "Terminationdate" < DATE '2100-01-01'`,
+    warnings,
   );
   const out: TermRow[] = [];
   for (const r of rows) {
@@ -353,16 +463,37 @@ function dropNoStarts(hires: HireRow[], terms: TermRow[]) {
 }
 
 export async function loadHrPayload(request: Request): Promise<HrPayload> {
-  const [snap, hires, terms, hireHistory, types] = await Promise.all([
-    loadSnapshots(request),
-    loadHires(request),
-    loadTerms(request),
+  const warnings: string[] = [];
+  const [snap, hires, terms, hireHistory, people] = await Promise.all([
+    loadSnapshots(request, warnings),
+    loadHires(request, warnings),
+    loadTerms(request, warnings),
     loadHireHistory(request).catch(() => [] as HireHistoryRow[]),
-    loadTypes(request).catch(() => new Map<string, string>()),
+    loadTypes(request).catch(
+      () => new Map<string, { type: string; cls: string }>(),
+    ),
   ]);
-  for (const r of [...hires, ...terms])
-    r.employmentType = typeOf(types.get(r.id));
-  const roster = snap.asOf ? await loadRoster(request, snap.asOf) : [];
+  let classFilled = 0;
+  for (const r of [...hires, ...terms]) {
+    const p = people.get(r.id);
+    r.employmentType = typeOf(p?.type);
+    // No class on the hire/exit record (e.g. the column was removed from the
+    // view): use the class from the person's latest headcount snapshot.
+    if (!r.employeeClass && p?.cls) {
+      r.classCode = classCodeOf(p.cls);
+      r.employeeClass = r.classCode;
+      r.classGroup = classGroupOf(p.cls);
+      r.core = isCoreClass(r.classCode);
+      classFilled++;
+    }
+  }
+  if (classFilled && warnings.some((w) => w.includes("EmploymentClass")))
+    warnings.push(
+      `Employee class for ${classFilled.toLocaleString("en-US")} hires and exits was taken from Headcount instead.`,
+    );
+  const roster = snap.asOf
+    ? await loadRoster(request, snap.asOf, warnings)
+    : [];
   const { hires: keptHires, terms: keptTerms } = dropNoStarts(hires, terms);
   return {
     asOf: snap.asOf,
@@ -372,5 +503,6 @@ export async function loadHrPayload(request: Request): Promise<HrPayload> {
     terms: keptTerms,
     hireHistory,
     loadedAt: new Date().toISOString(),
+    warnings,
   };
 }

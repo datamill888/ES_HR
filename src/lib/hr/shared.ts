@@ -391,6 +391,8 @@ export interface HrPayload {
   terms: TermRow[];
   hireHistory: HireHistoryRow[];
   loadedAt: string;
+  /** Data-source problems the app worked around (e.g. a removed column). */
+  warnings?: string[];
 }
 
 /**
