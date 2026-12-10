@@ -905,7 +905,7 @@ export function DefinitionsView({ model }: { model: Model }) {
   const defs: [string, ReactNode][] = [
     [
       "Headcount",
-      "Distinct employees in Catalog_HR.Headcount at the snapshot date, the same definition as the original Headcount app. Each person counts once, even with several assignments. Excluded: records without a business unit (system accounts), employees terminated on or before the snapshot (unless rehired), and job titles containing “Union” (Non-Union titles stay).",
+      "Distinct employees in Catalog_HR.Headcount at the snapshot date. Each person counts once, even with several assignments. Excluded: records without a business unit (system accounts) and employees terminated on or before the snapshot (unless rehired). Unlike the original Headcount app, job titles containing “Union” are not dropped — that rule removed active S2 staff-union employees only because of the wording of their title; use “Excl. craft & union” to leave out union positions by class.",
     ],
     [
       "Excl. craft & union",

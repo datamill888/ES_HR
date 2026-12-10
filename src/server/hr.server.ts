@@ -24,22 +24,19 @@ const HIRES = '"Catalog_HR"."NewHireCombined"';
 const TERMS = '"Catalog_HR"."Termination"';
 const HIRE_TRENDING = '"Catalog_HR"."NewHireTrending"';
 
-// Headcount business rules (the original Headcount app's definition):
+// Headcount business rules:
 // - rows without a business unit are not employees (system/admin accounts);
-// - anyone terminated on or before the snapshot is excluded unless rehired;
-// - anyone whose job title says Union is excluded (Non-Union titles stay).
-const HC_TITLE = `UPPER(COALESCE("Jobcode", ''))`;
+// - anyone terminated on or before the snapshot is excluded unless rehired.
+// The original Headcount app also dropped job titles containing "Union";
+// that rule is gone: it removed active S2 staff-union employees whose job
+// title happens to say "UNION" (and no one else), while their colleagues in
+// the same class with other titles were counted. Union and craft positions
+// are excluded only by the "Excl. craft & union" view, by class.
 const HC_SCOPE = `TRIM(COALESCE("businessUnit", '')) <> ''
   AND NOT (
     "terminationDate" IS NOT NULL
     AND "terminationDate" <= "Snp_Date"
     AND ("Hiredate" IS NULL OR "terminationDate" >= "Hiredate")
-  )
-  AND NOT (
-    ${HC_TITLE} LIKE '%UNION%'
-    AND ${HC_TITLE} NOT LIKE '%NON-UNION%'
-    AND ${HC_TITLE} NOT LIKE '%NONUNION%'
-    AND ${HC_TITLE} NOT LIKE '%NON UNION%'
   )`;
 
 // Craft and union classes, excluded only by the optional "Excl. craft &
