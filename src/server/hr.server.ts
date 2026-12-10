@@ -26,18 +26,21 @@ const HIRE_TRENDING = '"Catalog_HR"."NewHireTrending"';
 
 // Headcount business rules:
 // - rows without a business unit are not employees (system/admin accounts);
-// - anyone terminated on or before the snapshot is excluded unless rehired.
-// The original Headcount app also dropped job titles containing "Union";
-// that rule is gone: it removed active S2 staff-union employees whose job
-// title happens to say "UNION" (and no one else), while their colleagues in
-// the same class with other titles were counted. Union and craft positions
-// are excluded only by the "Excl. craft & union" view, by class.
+// - anyone terminated on or before the snapshot is excluded unless rehired;
+// - union-hall records are excluded: job titles that START with "Union"
+//   ("Union 1180 Laborers (239446)", "Union 404 Ironworkers"…), the TMI-2 JV
+//   union records before the April 2026 move into EnergySolutions.
+// The original Headcount app dropped any title CONTAINING "Union", which also
+// removed active S2 staff-union employees whose titles say e.g. "PF SALARIED
+// STAFF UNION EMPLOYEE" while same-class colleagues counted; those now count,
+// matching the SuccessFactors headcount report.
 const HC_SCOPE = `TRIM(COALESCE("businessUnit", '')) <> ''
   AND NOT (
     "terminationDate" IS NOT NULL
     AND "terminationDate" <= "Snp_Date"
     AND ("Hiredate" IS NULL OR "terminationDate" >= "Hiredate")
-  )`;
+  )
+  AND UPPER(TRIM(COALESCE("Jobcode", ''))) NOT LIKE 'UNION %'`;
 
 // Craft and union classes, excluded only by the optional "Excl. craft &
 // union" view (the board deck's "craft positions not shown").
