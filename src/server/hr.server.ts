@@ -26,7 +26,11 @@ const HIRE_TRENDING = '"Catalog_HR"."NewHireTrending"';
 
 // Headcount business rules:
 // - rows without a business unit are not employees (system/admin accounts);
-// - anyone terminated on or before the snapshot is excluded unless rehired;
+// - people with a termination date on or before the snapshot (unless
+//   rehired) are kept but flagged (HC_TERMED): a snapshot is SuccessFactors'
+//   list of active people that day, but termination dates are filled in on
+//   it later. "As recorded" counts them (matches the weekly SuccessFactors
+//   reports); "With later terminations" leaves them out;
 // - union-hall records are excluded: job titles that START with "Union"
 //   ("Union 1180 Laborers (239446)", "Union 404 Ironworkers"…), the TMI-2 JV
 //   union records before the April 2026 move into EnergySolutions.
@@ -34,12 +38,13 @@ const HIRE_TRENDING = '"Catalog_HR"."NewHireTrending"';
 // removed active S2 staff-union employees whose titles say e.g. "PF SALARIED
 // STAFF UNION EMPLOYEE" while same-class colleagues counted; those now count,
 // matching the SuccessFactors headcount report.
-const HC_SCOPE = `TRIM(COALESCE("businessUnit", '')) <> ''
-  AND NOT (
-    "terminationDate" IS NOT NULL
+const HC_TERMED = `("terminationDate" IS NOT NULL
     AND "terminationDate" <= "Snp_Date"
-    AND ("Hiredate" IS NULL OR "terminationDate" >= "Hiredate")
-  )
+    AND ("Hiredate" IS NULL OR "terminationDate" >= "Hiredate"))`;
+/** MIN over the assignments not terminated at the snapshot, else over all. */
+const live = (expr: string) =>
+  `COALESCE(MIN(CASE WHEN NOT ${HC_TERMED} THEN ${expr} END), MIN(${expr}))`;
+const HC_SCOPE = `TRIM(COALESCE("businessUnit", '')) <> ''
   AND UPPER(TRIM(COALESCE("Jobcode", ''))) NOT LIKE 'UNION %'`;
 
 // Craft and union classes, excluded only by the optional "Excl. craft &
@@ -136,6 +141,7 @@ async function loadSnapshots(
     div: string | null;
     cls: string | null;
     et: string | null;
+    termed: number;
     hc: number;
   }>(
     request,
@@ -144,20 +150,26 @@ async function loadSnapshots(
     (col) =>
       // Each person counts once per snapshot, even with several assignments
       // in different business units.
-      `SELECT d, bu, craft, div, cls, et, COUNT(*)::float8 AS hc
+      // A person is flagged terminated only when every assignment is; their
+      // attributes come from the assignments still open when there are any.
+      `SELECT d, bu, craft, div, cls, et, termed, COUNT(*)::float8 AS hc
      FROM (
        SELECT CAST("Snp_Date" AS VARCHAR) AS d,
               "Employee_Id" AS id,
-              MIN("businessUnit") AS bu,
-              MIN(${col("NewHRDivision")}) AS div,
-              MIN(${col("Employee_Class")}) AS cls,
-              MIN(${col("label_localized")}) AS et,
-              MAX(CASE WHEN ${hcCraft(col)} THEN 1 ELSE 0 END) AS craft
+              ${live(`"businessUnit"`)} AS bu,
+              ${live(col("NewHRDivision"))} AS div,
+              ${live(col("Employee_Class"))} AS cls,
+              ${live(col("label_localized"))} AS et,
+              COALESCE(
+                MAX(CASE WHEN NOT ${HC_TERMED} THEN (CASE WHEN ${hcCraft(col)} THEN 1 ELSE 0 END) END),
+                MAX(CASE WHEN ${hcCraft(col)} THEN 1 ELSE 0 END)
+              ) AS craft,
+              MIN(CASE WHEN ${HC_TERMED} THEN 1 ELSE 0 END) AS termed
        FROM ${HEADCOUNT}
        WHERE "Snp_Date" IS NOT NULL AND ${HC_SCOPE}
        GROUP BY 1, 2
      ) e
-     GROUP BY 1, 2, 3, 4, 5, 6`,
+     GROUP BY 1, 2, 3, 4, 5, 6, 7`,
     warnings,
   );
   const merged = new Map<string, SnapshotPoint>();
@@ -170,7 +182,8 @@ async function loadSnapshots(
     const classGroup = classGroupOf(r.cls);
     const classCode = classCodeOf(r.cls);
     const employmentType = typeOf(r.et);
-    const key = `${date}|${segment}|${core}|${division}|${classCode}|${employmentType}`;
+    const termed = Number(r.termed) === 1;
+    const key = `${date}|${segment}|${core}|${division}|${classCode}|${employmentType}|${termed}`;
     const p = merged.get(key) ?? {
       date,
       segment,
@@ -179,6 +192,7 @@ async function loadSnapshots(
       classCode,
       employmentType,
       core,
+      termed,
       hc: 0,
     };
     p.hc += Number(r.hc) || 0;
@@ -214,23 +228,29 @@ export async function loadRoster(
             CAST(${col("Isprimaryassignment")} AS VARCHAR) AS is_primary,
             to_char("Hiredate", 'YYYY-MM-DD') AS hire_date,
             FLOOR(("Snp_Date" - CAST("Dateofbirth" AS DATE)) / 365.25)::float8 AS age,
-            CASE WHEN ${hcCraft(col)} THEN 1 ELSE 0 END AS craft
+            CASE WHEN ${hcCraft(col)} THEN 1 ELSE 0 END AS craft,
+            CASE WHEN ${HC_TERMED} THEN 1 ELSE 0 END AS termed,
+            to_char("terminationDate", 'YYYY-MM-DD') AS term_date
      FROM ${HEADCOUNT}
      WHERE "Snp_Date" = CAST($1 AS DATE) AND ${HC_SCOPE}`,
     warnings,
     [asOf],
   );
-  // One row per person: prefer their primary assignment.
-  const byId = new Map<string, { row: EmployeeRow; primary: boolean }>();
+  // One row per person: prefer an assignment not yet terminated, then the
+  // primary one. A person is flagged terminated only if every row is.
+  const rank = (r: Record<string, unknown>) =>
+    (Number(r.termed) === 1 ? 0 : 2) +
+    (s(r.is_primary).toLowerCase() === "true" ? 1 : 0);
+  const byId = new Map<string, { row: EmployeeRow; rank: number }>();
   for (const r of rows) {
     const id = s(r.id);
     if (!id) continue;
-    const primary = s(r.is_primary).toLowerCase() === "true";
     const existing = byId.get(id);
-    if (existing && (existing.primary || !primary)) continue;
+    if (existing && existing.rank >= rank(r)) continue;
     const age = r.age == null ? null : Number(r.age);
+    const termed = Number(r.termed) === 1;
     byId.set(id, {
-      primary,
+      rank: rank(r),
       row: {
         id,
         name: s(r.name) || "—",
@@ -248,6 +268,7 @@ export async function loadRoster(
         core: Number(r.craft) === 0,
         hireDate: s(r.hire_date),
         age: Number.isFinite(age) ? age : null,
+        ...(termed ? { termedOn: s(r.term_date) } : {}),
       },
     });
   }

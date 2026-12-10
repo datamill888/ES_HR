@@ -157,6 +157,14 @@ export const classCodeName = (code: string) =>
 export type GroupBy = "segment" | "division";
 export type GroupKey = Segment | Division;
 
+/**
+ * Which headcount a past snapshot shows: as SuccessFactors recorded it that
+ * day (default; matches the weekly reports), or with termination dates
+ * entered later applied.
+ */
+export const HC_BASES = ["recorded", "restated"] as const;
+export type HcBasis = (typeof HC_BASES)[number];
+
 export const GROUP_BY_LABEL: Record<GroupBy, string> = {
   segment: "Business unit",
   division: "Division",
@@ -319,6 +327,11 @@ export interface EmployeeRow {
   core: boolean;
   hireDate: string; // YYYY-MM-DD or ""
   age: number | null;
+  /**
+   * Set when the snapshot lists the person but a termination date on or
+   * before the snapshot was entered later (YYYY-MM-DD).
+   */
+  termedOn?: string;
 }
 
 export interface HireRow {
@@ -334,7 +347,7 @@ export interface HireRow {
   classGroup: ClassGroup;
   /** Raw class code ("C1", "FR", "Employee - US"); see classCodeOf. */
   classCode: string;
-  /** Employment type from the person\'s latest headcount snapshot. */
+  /** Employment type from the person's latest headcount snapshot. */
   employmentType: string;
   core: boolean;
   hireDate: string;
@@ -352,7 +365,7 @@ export interface TermRow {
   classGroup: ClassGroup;
   /** Raw class code ("C1", "FR", "Employee - US"); see classCodeOf. */
   classCode: string;
-  /** Employment type from the person\'s latest headcount snapshot. */
+  /** Employment type from the person's latest headcount snapshot. */
   employmentType: string;
   core: boolean;
   hireDate: string;
@@ -372,9 +385,11 @@ export interface SnapshotPoint {
   division: Division;
   classGroup: ClassGroup;
   classCode: string;
-  /** Employment type from the person\'s latest headcount snapshot. */
+  /** Employment type from the person's latest headcount snapshot. */
   employmentType: string;
   core: boolean;
+  /** Terminated on or before the snapshot date (entered later). */
+  termed?: boolean;
   hc: number;
 }
 

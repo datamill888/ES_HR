@@ -322,7 +322,19 @@ export const rosterColumns: Column<EmployeeRow & { tenure: number | null }>[] =
       key: "name",
       label: "Employee",
       value: (r) => r.name,
-      render: (r) => <span className="font-medium">{r.name}</span>,
+      render: (r) => (
+        <span className="font-medium">
+          {r.name}
+          {r.termedOn && (
+            <span
+              className="ml-2 rounded-full bg-[#fff8e6] px-2 py-0.5 text-[11px] font-medium text-[#b7791f]"
+              title="Listed in this snapshot, but a termination date on or before it was entered later"
+            >
+              Term {formatDate(r.termedOn)} (entered later)
+            </span>
+          )}
+        </span>
+      ),
     },
     { key: "id", label: "ID", value: (r) => r.id, width: "84px" },
     { key: "title", label: "Job title", value: (r) => r.title || null },
@@ -905,7 +917,11 @@ export function DefinitionsView({ model }: { model: Model }) {
   const defs: [string, ReactNode][] = [
     [
       "Headcount",
-      "Distinct employees in Catalog_HR.Headcount at the snapshot date. Each person counts once, even with several assignments. Excluded: records without a business unit (system accounts), employees terminated on or before the snapshot (unless rehired), and union-hall records whose job title starts with “Union” (e.g. “Union 1180 Laborers”, the TMI-2 JV records before April 2026). Unlike the original Headcount app, titles that merely contain “Union” (e.g. “PF Salaried Staff Union Employee”) are counted, matching the SuccessFactors headcount report.",
+      "Distinct employees in Catalog_HR.Headcount at the snapshot date. Each person counts once, even with several assignments. Excluded: records without a business unit (system accounts) and union-hall records whose job title starts with “Union” (e.g. “Union 1180 Laborers”, the TMI-2 JV records before April 2026). Unlike the original Headcount app, titles that merely contain “Union” (e.g. “PF Salaried Staff Union Employee”) are counted, matching the SuccessFactors headcount report.",
+    ],
+    [
+      "As recorded / With later terms",
+      "A snapshot is SuccessFactors’ list of active employees on that day, but termination dates are filled in on it afterwards (e.g. a Nov 24 RIF entered on Dec 7). “As recorded” (default) counts everyone the snapshot lists, so past dates match the weekly SuccessFactors headcount reports and don’t change later. “With later terms” leaves out people whose termination date, entered afterwards, is on or before the snapshot. The latest snapshot is the same either way; in the roster, such people are marked “entered later”.",
     ],
     [
       "Excl. craft & union",

@@ -82,6 +82,7 @@ const searchSchema = z.object({
   cls: z.array(z.enum(CLASS_GROUPS)).optional().catch(undefined),
   ec: z.array(z.string().max(80)).max(80).optional().catch(undefined),
   et: z.array(z.string().max(80)).max(40).optional().catch(undefined),
+  hb: z.enum(["restated"]).optional().catch(undefined),
   by: z.enum(["segment", "division"]).optional().catch(undefined),
   year: z.number().int().min(2000).max(2100).optional().catch(undefined),
   asof: z
@@ -456,6 +457,7 @@ function CommandCenter() {
     return [...set].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   }, [raw, classCodes]);
   const types = useMemo(() => search.et ?? [], [search.et]);
+  const basis = search.hb ?? "recorded";
   // Employment types present in headcount (hires/exits take the person's type).
   const typeOptions = useMemo(() => {
     if (!raw) return types;
@@ -485,6 +487,7 @@ function CommandCenter() {
             classes,
             classCodes,
             types,
+            basis,
             groupBy,
           })
         : null,
@@ -536,6 +539,7 @@ function CommandCenter() {
     classes.length ? `Class group: ${classes.join(", ")}` : "",
     classCodes.length ? `Employee class: ${classCodes.join(", ")}` : "",
     types.length ? `Employee type: ${types.join(", ")}` : "",
+    basis === "restated" ? "Headcount with later terminations" : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -589,6 +593,7 @@ function CommandCenter() {
     classes.length > 0 ||
     classCodes.length > 0 ||
     types.length > 0 ||
+    basis !== "recorded" ||
     !!asOfReq ||
     scope !== "all";
 
@@ -759,6 +764,31 @@ function CommandCenter() {
                 </button>
               )}
             </label>
+            <div
+              className="inline-flex h-8 items-center rounded-full border border-border bg-white p-0.5 text-xs font-medium"
+              role="group"
+              aria-label="Headcount basis"
+              title="Past snapshots: as SuccessFactors recorded them that day (matches the weekly headcount reports), or with termination dates entered afterwards applied"
+            >
+              {(["recorded", "restated"] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={basis === v}
+                  onClick={() =>
+                    set({ hb: v === "restated" ? "restated" : undefined })
+                  }
+                  className={cx(
+                    "h-full rounded-full px-3",
+                    basis === v
+                      ? "bg-es-navy text-white"
+                      : "text-secondary-foreground hover:text-es-ink",
+                  )}
+                >
+                  {v === "recorded" ? "As recorded" : "With later terms"}
+                </button>
+              ))}
+            </div>
             <select
               value={year}
               onChange={(e) =>
@@ -816,6 +846,7 @@ function CommandCenter() {
                     cls: undefined,
                     ec: undefined,
                     et: undefined,
+                    hb: undefined,
                     asof: undefined,
                   })
                 }
@@ -864,7 +895,10 @@ function CommandCenter() {
                   </span>
                   <span className="text-secondary-foreground">
                     Hires and exits through {formatDate(asOfReq)}; headcount and
-                    roster from the {formatDate(snapDate)} snapshot.
+                    roster from the {formatDate(snapDate)} snapshot,{" "}
+                    {basis === "recorded"
+                      ? "as recorded that day."
+                      : "with terminations entered later applied."}
                   </span>
                   <button
                     type="button"

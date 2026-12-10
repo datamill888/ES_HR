@@ -12,6 +12,7 @@ import {
   type ClassGroup,
   type Division,
   type GroupBy,
+  type HcBasis,
   type GroupKey,
   type EmployeeRow,
   type HireRow,
@@ -32,6 +33,8 @@ export interface Filters {
   classCodes?: string[];
   /** Employment types ("US - Regular Full-Time"…); empty = all. */
   types?: string[];
+  /** Past snapshots as recorded (default) or with later terminations applied. */
+  basis?: HcBasis;
   /** How charts and tables group: business-unit segment (default) or division. */
   groupBy?: GroupBy;
 }
@@ -66,9 +69,13 @@ export interface ScopeKeys {
   classGroup: ClassGroup;
   classCode: string;
   employmentType: string;
+  /** Headcount rows only: terminated on or before the snapshot (entered later). */
+  termed?: boolean;
+  termedOn?: string;
 }
 
 export interface Model {
+  basis: HcBasis;
   /** True when a row passes the current filters. */
   inScope: (r: ScopeKeys) => boolean;
   /** The chart group a row falls in for the current view. */
@@ -245,13 +252,15 @@ export function buildModel(p: HrPayload, f: Filters): Model {
   const clsSet = f.classes?.length ? new Set(f.classes) : null;
   const codeSet = f.classCodes?.length ? new Set(f.classCodes) : null;
   const typeSet = f.types?.length ? new Set(f.types) : null;
+  const restated = f.basis === "restated";
   const inScope = (r: ScopeKeys) =>
     segSet.has(r.segment) &&
     (f.scope === "all" || r.core) &&
     (!divSet || divSet.has(r.division)) &&
     (!clsSet || clsSet.has(r.classGroup)) &&
     (!codeSet || codeSet.has(r.classCode)) &&
-    (!typeSet || typeSet.has(r.employmentType));
+    (!typeSet || typeSet.has(r.employmentType)) &&
+    (!restated || !(r.termed || r.termedOn));
   const groupBy: GroupBy = f.groupBy ?? "segment";
   const keyOf = (r: { segment: Segment; division: Division }): GroupKey =>
     groupBy === "division" ? r.division : r.segment;
@@ -503,7 +512,8 @@ export function buildModel(p: HrPayload, f: Filters): Model {
   });
 
   const allNow = p.snapshots.filter(
-    (s) => s.date === endDate && segSet.has(s.segment),
+    (s) =>
+      s.date === endDate && segSet.has(s.segment) && (!restated || !s.termed),
   );
   const allHeadcount = allNow.reduce((a, s) => a + s.hc, 0);
   const coreHeadcount = allNow
@@ -511,6 +521,7 @@ export function buildModel(p: HrPayload, f: Filters): Model {
     .reduce((a, s) => a + s.hc, 0);
 
   return {
+    basis: restated ? "restated" : "recorded",
     inScope,
     groupOf: keyOf,
     asOf,
