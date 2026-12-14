@@ -3,6 +3,7 @@ import "./lib/error-capture";
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
 import { handleAuthRequest } from "./server/auth";
+import { worksphereSignin } from "./server/worksphere-signin";
 
 type ServerEntry = {
   fetch: (
@@ -55,6 +56,10 @@ export default {
       // Incorta auth gate — serves /auth/* and refuses everything else
       // without a session (src/server/auth.ts). Runs before the app for
       // EVERY request; do not remove.
+      // Opened inside Worksphere: sign in with Worksphere instead (src/server/worksphere-signin.ts).
+      // Adds a way in only; anyone else goes through the Incorta gate below exactly as before.
+      const viaWorksphere = await worksphereSignin(request);
+      if (viaWorksphere) return viaWorksphere;
       const authResponse = await handleAuthRequest(request);
       if (authResponse) return authResponse;
 
