@@ -921,7 +921,7 @@ export function DefinitionsView({ model }: { model: Model }) {
     ],
     [
       "As recorded / With later terms",
-      "A snapshot is SuccessFactors’ list of active employees on that day, but termination dates are filled in on it afterwards (e.g. a Nov 24 RIF entered on Dec 7). “As recorded” (default) counts everyone the snapshot lists, so past dates match the weekly SuccessFactors headcount reports and don’t change later. “With later terms” leaves out people whose termination date, entered afterwards, is on or before the snapshot. The latest snapshot is the same either way; in the roster, such people are marked “entered later”.",
+      "A snapshot is SuccessFactors’ list of active employees on that day, but termination dates are filled in on it afterwards (e.g. a Nov 24 RIF entered on Dec 7). “With later terms” (default) leaves out people whose termination date, entered afterwards, is on or before the snapshot. Terminations are often processed days late, after final pay and PTO payout, so this is the true headcount. “As recorded” counts everyone the snapshot lists that day and doesn’t change later. The latest snapshot is the same either way; in the roster, such people are marked “entered later”.",
     ],
     [
       "Excl. craft & union",
