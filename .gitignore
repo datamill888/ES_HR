@@ -35,3 +35,4 @@ dist/
 # Agent runtime
 .claude
 .resources
+.incorta-backups/

@@ -37,6 +37,8 @@ import { normalizeContent } from "@/lib/hr/board-update";
 import { getBoardUpdate } from "@/lib/hr/board-update.functions";
 import { getHrData, getRosterAt } from "@/lib/hr/hr.functions";
 import { getReasonMap } from "@/lib/hr/reason-map.functions";
+import { getPtoData } from "@/lib/hr/pto.functions";
+import { PtoView } from "@/components/hr/pto-view";
 import {
   asOfPayload,
   availableYears,
@@ -67,13 +69,14 @@ const TABS = [
   { id: "workforce", label: "Workforce" },
   { id: "hiring", label: "Hiring" },
   { id: "attrition", label: "Attrition" },
+  { id: "pto", label: "PTO" },
   { id: "definitions", label: "Definitions" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
 const searchSchema = z.object({
   tab: z
-    .enum(["summary", "workforce", "hiring", "attrition", "definitions"])
+    .enum(["summary", "workforce", "hiring", "attrition", "pto", "definitions"])
     .optional()
     .catch(undefined),
   seg: z.array(z.enum(SEGMENTS)).optional().catch(undefined),
@@ -431,6 +434,17 @@ function CommandCenter() {
   const [reasonOpen, setReasonOpen] = useState(false);
   const years = useMemo(() => (data ? availableYears(data) : []), [data]);
   const tab: TabId = search.tab ?? "summary";
+  // PTO loads the first time its tab is opened.
+  const [ptoWanted, setPtoWanted] = useState(false);
+  useEffect(() => {
+    if (tab === "pto") setPtoWanted(true);
+  }, [tab]);
+  const ptoQuery = useQuery({
+    queryKey: ["hr-pto"],
+    queryFn: () => getPtoData(),
+    enabled: ptoWanted || tab === "pto",
+    staleTime: 5 * 60_000,
+  });
   const segments = useMemo(() => (search.seg ?? []) as Segment[], [search.seg]);
   const scope: Scope = search.scope ?? "all";
   const divisions = useMemo(
@@ -623,6 +637,7 @@ function CommandCenter() {
         onRefresh={() => {
           void query.refetch();
           if (snapDate) void rosterQuery.refetch();
+          if (ptoQuery.data) void ptoQuery.refetch();
         }}
         refreshing={query.isFetching}
         pack={pack}
@@ -955,6 +970,14 @@ function CommandCenter() {
                 />
               ) : tab === "attrition" ? (
                 <AttritionView model={model} />
+              ) : tab === "pto" ? (
+                <PtoView
+                  model={model}
+                  pto={ptoQuery.data}
+                  loading={ptoQuery.isLoading}
+                  error={ptoQuery.error as Error | null}
+                  onRetry={() => void ptoQuery.refetch()}
+                />
               ) : tab === "definitions" ? (
                 <DefinitionsView model={model} />
               ) : (
