@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 
-export type PackKind = "pptx" | "pdf";
+/** Board pack or PTO deck, as PowerPoint or PDF. */
+export type PackKind = "pptx" | "pdf" | "pto-pptx" | "pto-pdf";
 
 export interface BoardPackApi {
   run: (kind: PackKind) => void;

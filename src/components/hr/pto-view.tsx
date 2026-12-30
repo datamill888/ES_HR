@@ -99,8 +99,13 @@ export function PtoView({
   );
   const inGroup = useMemo(
     () =>
-      employees.filter((e) =>
-        e.codes.some((c) => groupOfCode(c.code) === group),
+      employees.filter(
+        (e) =>
+          e.codes.some((c) => groupOfCode(c.code) === group) &&
+          // ADP lists every code for everyone: other types need actual hours.
+          (group === "PTO" ||
+            Math.abs(e.used) + Math.abs(e.accrued) + Math.abs(e.current) >=
+              0.05),
       ),
     [employees, group],
   );
@@ -192,9 +197,13 @@ export function PtoView({
         />
         <Kpi
           label="Current balance"
-          value={fmtHrs(s.current)}
+          value={s.current < 0 ? "Not tracked" : fmtHrs(s.current)}
           accent={CURRENT_COLOR}
-          sub={`avg ${fmt1(s.avgCurrent)} h per employee`}
+          sub={
+            s.current < 0
+              ? "tracked as hours used, not a balance"
+              : `avg ${fmt1(s.avgCurrent)} h per employee`
+          }
           hint="Hours available now: ADP available balance; Penta beginning + this year's net hours"
         />
         <Kpi
@@ -318,8 +327,9 @@ export function PtoView({
       </Panel>
 
       <p className="text-xs text-secondary-foreground">
-        Sources: Catalog_HR PTO_Balances (ADP time-card balances), PTO_ESNS_History
-        (Penta ESNS entries), PTO_Accrual_Schedule and EmployeeBasics
+        Sources: Catalog_HR PTO_Balances (ADP time-card balances),
+        PTO_ESNS_History (Penta ESNS entries), PTO_Accrual_Schedule and
+        EmployeeBasics
         {pto.source === "Penta_Paycode"
           ? " (read from Penta_Paycode until the Catalog_HR copy is in place)"
           : ""}
@@ -490,9 +500,7 @@ function TierTable({
           {rows.map((r) => (
             <tr key={r.label} className="border-t border-border">
               <td className="px-3 py-2">{r.label}</td>
-              <td className="tabular px-3 py-2 text-right">
-                {r.days ?? "–"}
-              </td>
+              <td className="tabular px-3 py-2 text-right">{r.days ?? "–"}</td>
               <td className="tabular px-3 py-2 text-right">
                 {r.days == null ? "–" : fmtInt(r.days * 8)}
               </td>
@@ -527,7 +535,9 @@ function CodeTable({
   group: PtoGroup;
   pto: PtoPayload;
 }) {
-  const names = new Map(pto.types.map((t) => [`${t.source}:${t.code}`, t.name]));
+  const names = new Map(
+    pto.types.map((t) => [`${t.source}:${t.code}`, t.name]),
+  );
   const m = new Map<
     string,
     { label: string; n: number; used: number; current: number; accrued: number }
@@ -568,9 +578,13 @@ function CodeTable({
             <tr key={r.label} className="border-t border-border">
               <td className="px-3 py-2">{r.label}</td>
               <td className="tabular px-3 py-2 text-right">{fmtInt(r.n)}</td>
-              <td className="tabular px-3 py-2 text-right">{fmtH(r.accrued)}</td>
+              <td className="tabular px-3 py-2 text-right">
+                {fmtH(r.accrued)}
+              </td>
               <td className="tabular px-3 py-2 text-right">{fmtH(r.used)}</td>
-              <td className="tabular px-3 py-2 text-right">{fmtH(r.current)}</td>
+              <td className="tabular px-3 py-2 text-right">
+                {fmtH(r.current)}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -716,7 +730,11 @@ function EmployeeTable({
     },
     { key: "title", label: "Job title", value: (r) => r.emp?.title ?? "" },
     { key: "dept", label: "Department", value: (r) => r.emp?.department ?? "" },
-    { key: "supervisor", label: "Supervisor", value: (r) => r.supervisor ?? "" },
+    {
+      key: "supervisor",
+      label: "Supervisor",
+      value: (r) => r.supervisor ?? "",
+    },
     { key: "hrm", label: "HR manager", value: (r) => r.hrm ?? "" },
     {
       key: "email",
@@ -768,7 +786,12 @@ function EmployeeTable({
       value: (r) => round1(r.accrued),
       align: "right",
     },
-    { key: "used", label: "Used", value: (r) => round1(r.used), align: "right" },
+    {
+      key: "used",
+      label: "Used",
+      value: (r) => round1(r.used),
+      align: "right",
+    },
     {
       key: "current",
       label: "Current",

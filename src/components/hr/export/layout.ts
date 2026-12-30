@@ -154,8 +154,8 @@ export function niceMax(v: number) {
 
 // ---------------------------------------------------------------- frame
 
-function frame(
-  deck: Deck,
+export function frame(
+  deck: { asOf: string },
   logo: string,
   n: number,
   title: string,
@@ -258,7 +258,7 @@ function frame(
   ];
 }
 
-const sectionTitle = (x: number, y: number, w: number, text: string): El => ({
+export const sectionTitle = (x: number, y: number, w: number, text: string): El => ({
   kind: "text",
   x,
   y,
@@ -268,7 +268,7 @@ const sectionTitle = (x: number, y: number, w: number, text: string): El => ({
   valign: "middle",
 });
 
-function kpiRow(x: number, y: number, w: number, kpis: Deck["kpis"]): El[] {
+export function kpiRow(x: number, y: number, w: number, kpis: Deck["kpis"]): El[] {
   const gap = 0.18;
   const tw = (w - gap * (kpis.length - 1)) / kpis.length;
   return kpis.flatMap((k, i) => {

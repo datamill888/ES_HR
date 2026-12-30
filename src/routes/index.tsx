@@ -191,7 +191,11 @@ function BoardPackMenu({ pack }: { pack: BoardPackApi | null }) {
       >
         <Download className={cx("size-4", pack?.busy && "animate-bounce")} />
         <span className="hidden md:inline">
-          {pack?.busy ? "Building board pack…" : "Board pack"}
+          {pack?.busy
+            ? pack.busy.startsWith("pto")
+              ? "Building PTO deck…"
+              : "Building board pack…"
+            : "Board pack"}
         </span>
         <ChevronDown className="size-3.5 opacity-80" />
       </button>
@@ -211,6 +215,19 @@ function BoardPackMenu({ pack }: { pack: BoardPackApi | null }) {
             <FileDown className="size-4" />,
             "PDF deck",
             "Same 8 slides, 16:9, ready to send",
+          )}
+          <div className="mx-3 my-1 border-t border-separator" />
+          {item(
+            "pto-pptx",
+            <Presentation className="size-4" />,
+            "PTO deck (.pptx)",
+            "Balances, usage, tiers, HRMs and who is at cap",
+          )}
+          {item(
+            "pto-pdf",
+            <FileDown className="size-4" />,
+            "PTO deck (PDF)",
+            "Same PTO slides as a PDF",
           )}
           <div className="border-t border-separator px-3 pb-1 pt-2 text-[11px] text-secondary-foreground">
             Uses the filters shown and the latest saved Board Update.
@@ -514,6 +531,7 @@ function CommandCenter() {
       classes,
       classCodes,
       types,
+      basis,
       groupBy,
     ],
   );
@@ -568,6 +586,30 @@ function CommandCenter() {
       setPackError(null);
       void (async () => {
         try {
+          if (kind === "pto-pptx" || kind === "pto-pdf") {
+            const pto = await qc.fetchQuery({
+              queryKey: ["hr-pto"],
+              queryFn: () => getPtoData(),
+              staleTime: 5 * 60_000,
+            });
+            const { buildPtoPack } = await import(
+              "@/components/hr/export/run"
+            );
+            await buildPtoPack(kind === "pto-pptx" ? "pptx" : "pdf", {
+              model,
+              pto,
+              filterLine: [
+                segments.length
+                  ? segments.map((x) => SEGMENT_SHORT[x]).join(", ")
+                  : "All segments",
+                scope === "core" ? "Excl. craft & union" : "All employees",
+                viewLabel,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            });
+            return;
+          }
           const notes = await qc
             .fetchQuery({
               queryKey: ["board-update"],
